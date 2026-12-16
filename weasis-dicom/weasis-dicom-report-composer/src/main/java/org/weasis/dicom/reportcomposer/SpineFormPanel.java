@@ -206,11 +206,47 @@ final class SpineFormPanel extends JPanel {
     if (hasStraightening() && straightening() != selected) alignmentSection.toggle().doClick(0);
   }
 
+  boolean spondylosis() {
+    return overviewControls.get(OverviewFinding.SPONDYLOSIS).isSelected();
+  }
+
   /** Ticks or unticks spondylosis itself; with no level it is reported unlocalized. */
   void setSpondylosis(boolean selected) {
     OverviewControls spondylosis = overviewControls.get(OverviewFinding.SPONDYLOSIS);
     if (!selected) spondylosis.levels.forEach(box -> box.setSelected(false));
     if (spondylosis.isSelected() != selected) spondylosis.enabled.doClick(0);
+  }
+
+  AlignmentFinding lumbarScoliosis() {
+    for (AlignmentFinding finding :
+        List.of(AlignmentFinding.LUMBAR_DEXTROSCOLIOSIS, AlignmentFinding.LUMBAR_LEVOSCOLIOSIS)) {
+      JCheckBox box = alignmentControls.get(finding);
+      if (box != null && box.isSelected()) return finding;
+    }
+    return AlignmentFinding.NONE;
+  }
+
+  Severity lumbarScoliosisSeverity() {
+    return lumbarScoliosis() == AlignmentFinding.NONE
+        ? Severity.NONE
+        : (Severity) scoliosisSeverity.getSelectedItem();
+  }
+
+  void setLumbarScoliosis(AlignmentFinding direction, Severity severity) {
+    if (region != SpineRegion.LUMBAR) return;
+    boolean clear =
+        direction == null
+            || !direction.isLumbarScoliosis()
+            || severity == null
+            || severity == Severity.NONE;
+    for (AlignmentFinding finding :
+        List.of(AlignmentFinding.LUMBAR_DEXTROSCOLIOSIS, AlignmentFinding.LUMBAR_LEVOSCOLIOSIS)) {
+      JCheckBox box = alignmentControls.get(finding);
+      if (box == null) continue;
+      boolean want = !clear && finding == direction;
+      if (box.isSelected() != want) box.doClick(0);
+    }
+    if (!clear) scoliosisSeverity.setSelectedItem(severity);
   }
 
   /** The levels ticked under spondylosis, in spine order; none while it is unticked. */
@@ -707,6 +743,11 @@ final class SpineFormPanel extends JPanel {
 
     void setDiscLocations(java.util.Set<ProtrusionLocation> selected) {
       discLocations.forEach((location, button) -> button.setSelected(selected.contains(location)));
+    }
+
+    void setListhesis(ListhesisDirection direction) {
+      if (direction == null || direction == ListhesisDirection.NONE) listhesisDirection.clear();
+      else listhesisDirection.select(direction);
     }
 
     LevelSelection selection() {

@@ -194,6 +194,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
   private static final boolean FORM_HUD_ENABLED =
       Boolean.getBoolean("weasis.reportcomposer.formHud");
   private final FormHud formHud = new FormHud();
+  private final SpineAnatomyHud spineAnatomyHud = new SpineAnatomyHud();
   private final Map<SpineRegion, SpineHudModel> spineHudModels = new EnumMap<>(SpineRegion.class);
   private final ShoulderHudModel shoulderHudModel = new ShoulderHudModel(shoulderForm);
   private final KneeFormPanel kneeForm = new KneeFormPanel();
@@ -321,6 +322,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     navigationShortcuts.install();
     markingMode.install();
     chordMode.install();
+    spineAnatomyHud.installKeys();
     if (!canvasInteractionListenerInstalled) {
       Toolkit.getDefaultToolkit()
           .addAWTEventListener(
@@ -338,6 +340,8 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
   public void removeNotify() {
     cancelKeyImagePreview();
     formHud.setModel(null);
+    spineAnatomyHud.setForm(null);
+    spineAnatomyHud.uninstallKeys();
     navigationShortcuts.uninstall();
     markingMode.uninstall();
     chordMode.uninstall();
@@ -1283,6 +1287,17 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
   }
 
   private void updateFormHud() {
+    SpineFormPanel activeAnatomyForm = null;
+    if (isDisplayable()) {
+      for (SpineRegion region : List.of(SpineRegion.LUMBAR, SpineRegion.CERVICAL)) {
+        SpineFormPanel candidate = spineForms.get(region);
+        if (candidate != null && candidate.isVisible()) {
+          activeAnatomyForm = candidate;
+          break;
+        }
+      }
+    }
+    spineAnatomyHud.setForm(activeAnatomyForm);
     FormHud.Model model = null;
     if (!FORM_HUD_ENABLED) {
       formHud.setModel(null);

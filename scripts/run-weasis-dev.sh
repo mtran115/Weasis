@@ -13,8 +13,9 @@ CHANGELIST="${WEASIS_CHANGELIST:-$(property changelist)}"
 APP_VERSION="${WEASIS_APP_VERSION:-${REVISION}${CHANGELIST}}"
 FELIX_VERSION="${FELIX_FRAMEWORK_VERSION:-$(property felix.framework.version)}"
 
+MAVEN_REPO="${WEASIS_MAVEN_REPO:-$HOME/.m2/repository}"
 LAUNCHER_JAR="$ROOT/weasis-launcher/target/weasis-launcher-${APP_VERSION}.jar"
-FELIX_JAR="$HOME/.m2/repository/org/apache/felix/org.apache.felix.framework/${FELIX_VERSION}/org.apache.felix.framework-${FELIX_VERSION}.jar"
+FELIX_JAR="$MAVEN_REPO/org/apache/felix/org.apache.felix.framework/${FELIX_VERSION}/org.apache.felix.framework-${FELIX_VERSION}.jar"
 
 if [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/java" ]]; then
   JAVA_CMD="$JAVA_HOME/bin/java"
@@ -63,7 +64,7 @@ exec "$JAVA_CMD" \
   -Dapple.awt.application.appearance=NSAppearanceNameDarkAqua \
   -Djavax.accessibility.assistive_technologies=org.weasis.launcher.EmptyAccessibilityProvider \
   -Djavax.accessibility.screen_magnifier_present=false \
-  -Dmaven.localRepository="$HOME/.m2/repository" \
+  -Dmaven.localRepository="$MAVEN_REPO" \
   -cp "$LAUNCHER_JAR:$FELIX_JAR" \
   org.weasis.launcher.AppLauncher \
   "$@"
