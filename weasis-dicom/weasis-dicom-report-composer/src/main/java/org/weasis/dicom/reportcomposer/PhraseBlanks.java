@@ -179,6 +179,87 @@ final class PhraseBlanks {
     return new EditResult(before + after, before.length());
   }
 
+  private static final Pattern SIZE_TOKEN =
+      Pattern.compile("\\b\\d+(?:\\.\\d+)?\\s*(cm|mm)\\b", Pattern.CASE_INSENSITIVE);
+  private static final Pattern SEVERITY_TOKEN =
+      Pattern.compile("\\b(minimal|mild|moderate|severe)\\b", Pattern.CASE_INSENSITIVE);
+  private static final Pattern SIDE_TOKEN =
+      Pattern.compile("\\b(right|left|bilateral)\\b", Pattern.CASE_INSENSITIVE);
+  private static final Pattern SHORT_SIDE_TOKEN = Pattern.compile("(?<=\\s)(R|L)(?=\\s)");
+  private static final Pattern LUMBAR_DISC_TOKEN =
+      Pattern.compile("\\bL[1-5]\\s*-\\s*(?:L?[2-5]|S1)\\b");
+  private static final Pattern CERVICAL_DISC_TOKEN =
+      Pattern.compile("\\bC[2-7]\\s*-\\s*(?:C?[3-7]|T1)\\b");
+
+  /**
+   * Converts common hardcoded measurements, sides, severities, and disc levels outside existing
+   * brackets into modular {@code [...]} blanks.
+   */
+  static String autoModularize(String text) {
+    if (text == null || text.isBlank()) return text == null ? "" : text;
+    StringBuilder out = new StringBuilder();
+    Matcher existing = BLANK_PATTERN.matcher(text);
+    int cursor = 0;
+    while (existing.find()) {
+      out.append(modularizePlainSegment(text.substring(cursor, existing.start())));
+      out.append(existing.group(0));
+      cursor = existing.end();
+    }
+    out.append(modularizePlainSegment(text.substring(cursor)));
+    return out.toString();
+  }
+
+  private static String modularizePlainSegment(String segment) {
+    if (segment.isEmpty()) return segment;
+    // Apply sequentially without re-matching inside newly inserted brackets.
+    String s = applyOutsideBrackets(segment, SIZE_TOKEN, m -> "[size] " + m.group(1).toLowerCase(Locale.ROOT));
+    s =
+        applyOutsideBrackets(
+            s,
+            SEVERITY_TOKEN,
+            m ->
+                Character.isUpperCase(m.group(1).charAt(0))
+                    ? "[Mild/Moderate/Severe]"
+                    : "[mild/moderate/severe]");
+    s =
+        applyOutsideBrackets(
+            s,
+            SIDE_TOKEN,
+            m ->
+                Character.isUpperCase(m.group(1).charAt(0))
+                    ? "[Right/Left/Bilateral]"
+                    : "[right/left/bilateral]");
+    s = applyOutsideBrackets(s, SHORT_SIDE_TOKEN, m -> "[right/left]");
+    s = applyOutsideBrackets(s, LUMBAR_DISC_TOKEN, m -> "[L1-2+L2-3+L3-4+L4-5+L5-S1]");
+    s = applyOutsideBrackets(s, CERVICAL_DISC_TOKEN, m -> "[C2-3+C3-4+C4-5+C5-6+C6-7+C7-T1]");
+    return s;
+  }
+
+  private static String applyOutsideBrackets(
+      String text, Pattern pattern, java.util.function.Function<Matcher, String> replacer) {
+    StringBuilder out = new StringBuilder();
+    Matcher brackets = BLANK_PATTERN.matcher(text);
+    int cursor = 0;
+    while (brackets.find()) {
+      out.append(replaceAll(text.substring(cursor, brackets.start()), pattern, replacer));
+      out.append(brackets.group(0));
+      cursor = brackets.end();
+    }
+    out.append(replaceAll(text.substring(cursor), pattern, replacer));
+    return out.toString();
+  }
+
+  private static String replaceAll(
+      String text, Pattern pattern, java.util.function.Function<Matcher, String> replacer) {
+    Matcher matcher = pattern.matcher(text);
+    StringBuilder out = new StringBuilder();
+    while (matcher.find()) {
+      matcher.appendReplacement(out, Matcher.quoteReplacement(replacer.apply(matcher)));
+    }
+    matcher.appendTail(out);
+    return out.toString();
+  }
+
   private static boolean isPunctuation(char c) {
     return c == '.' || c == ',' || c == ';' || c == ':' || c == ')' || c == '!' || c == '?';
   }

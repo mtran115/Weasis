@@ -10,6 +10,7 @@
 package org.weasis.dicom.reportcomposer;
 
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
@@ -32,6 +33,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Matcher;
@@ -61,6 +63,8 @@ import javax.swing.event.DocumentListener;
 import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
 import javax.swing.text.BadLocationException;
+import javax.swing.text.DefaultHighlighter;
+import javax.swing.text.Highlighter;
 import javax.swing.text.JTextComponent;
 import javax.swing.text.Position;
 import org.weasis.core.ui.recorder.InteractionRecorder;
@@ -75,9 +79,12 @@ import org.weasis.dicom.reportcomposer.ShortcutLibrary.Shortcut;
  * Inserts ordinary editable instructions; it never submits a finding or changes form selections.
  */
 final class QuickPhraseBar extends JPanel {
-  private static final int VISIBLE_PHRASES = 6;
+  private static final int VISIBLE_PHRASES = 9;
   private static final int SEARCH_RESULTS = 8;
   private static final Pattern DETAIL = Pattern.compile("\\[[^\\[\\]\\r\\n]+\\]");
+  private static final Highlighter.HighlightPainter BLANK_PAINTER =
+      new DefaultHighlighter.DefaultHighlightPainter(new Color(217, 155, 38, 72));
+  private final List<Object> blankHighlights = new ArrayList<>();
   private final JTextArea target;
   private final ShortcutLibrary library;
   private ExamTemplate exam = ExamTemplate.GENERAL;
@@ -199,6 +206,25 @@ final class QuickPhraseBar extends JPanel {
     footer.add(statusBlock, BorderLayout.NORTH);
     footer.add(choiceStrip, BorderLayout.SOUTH);
     add(footer, BorderLayout.SOUTH);
+    target
+        .getDocument()
+        .addDocumentListener(
+            new DocumentListener() {
+              @Override
+              public void insertUpdate(DocumentEvent event) {
+                refreshBlankHighlights();
+              }
+
+              @Override
+              public void removeUpdate(DocumentEvent event) {
+                refreshBlankHighlights();
+              }
+
+              @Override
+              public void changedUpdate(DocumentEvent event) {
+                refreshBlankHighlights();
+              }
+            });
     target.addCaretListener(
         event -> {
           updateAddButton();
@@ -294,13 +320,15 @@ final class QuickPhraseBar extends JPanel {
       clearSnippet();
       clearSearch();
       hideChoiceStrip();
+      refreshBlankHighlights();
     } else {
       refreshChoiceStrip();
+      refreshBlankHighlights();
     }
   }
 
   private void configureSearch() {
-    search.putClientProperty("JTextField.placeholderText", "Search phrases…");
+    search.putClientProperty("JTextField.placeholderText", "Search phrases… (⌘K)");
     search.putClientProperty("JTextField.showClearButton", true);
     search.setFont(search.getFont().deriveFont(12f));
     search.setToolTipText(
@@ -466,6 +494,38 @@ final class QuickPhraseBar extends JPanel {
 
   JTextField searchField() {
     return search;
+  }
+
+  void focusSearch() {
+    if (!canInsert()) return;
+    search.requestFocusInWindow();
+    search.selectAll();
+  }
+
+  Optional<Blank> focusFirstBlank() {
+    List<Blank> blanks = PhraseBlanks.findAll(target.getText());
+    if (blanks.isEmpty()) return Optional.empty();
+    Blank first = blanks.get(0);
+    target.requestFocusInWindow();
+    target.select(first.start(), first.end());
+    refreshChoiceStrip();
+    return Optional.of(first);
+  }
+
+  private void refreshBlankHighlights() {
+    Highlighter highlighter = target.getHighlighter();
+    for (Object tag : blankHighlights) {
+      highlighter.removeHighlight(tag);
+    }
+    blankHighlights.clear();
+    if (!available) return;
+    for (Blank blank : PhraseBlanks.findAll(target.getText())) {
+      try {
+        blankHighlights.add(highlighter.addHighlight(blank.start(), blank.end(), BLANK_PAINTER));
+      } catch (BadLocationException ignored) {
+        // Ignore transient offsets while a document update is still in flight.
+      }
+    }
   }
 
   List<Shortcut> searchResults() {

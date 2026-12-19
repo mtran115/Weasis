@@ -284,6 +284,70 @@ class ComposerNavigationShortcutsTest {
         });
   }
 
+  @Test
+  void cmdKAndCtrlKSwitchToComposeAndFocusPhraseSearchFromComposerOrViewer() throws Exception {
+    SwingUtilities.invokeAndWait(
+        () -> {
+          Fixture f = new Fixture();
+          f.views.show(2);
+          f.focus.set(f.viewer);
+
+          KeyEvent cmdK =
+              new KeyEvent(
+                  f.viewer,
+                  KeyEvent.KEY_PRESSED,
+                  0,
+                  InputEvent.META_DOWN_MASK,
+                  KeyEvent.VK_K,
+                  KeyEvent.CHAR_UNDEFINED);
+          assertTrue(f.dispatcher.dispatchKeyEvent(cmdK));
+          assertTrue(cmdK.isConsumed());
+          assertEquals(0, f.views.selectedView());
+          assertEquals(1, f.phraseSearches.get());
+          assertTrue(
+              f.dispatcher.dispatchKeyEvent(
+                  new KeyEvent(f.viewer, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, 'k')));
+          assertTrue(
+              f.dispatcher.dispatchKeyEvent(
+                  new KeyEvent(
+                      f.viewer,
+                      KeyEvent.KEY_RELEASED,
+                      0,
+                      InputEvent.META_DOWN_MASK,
+                      KeyEvent.VK_K,
+                      KeyEvent.CHAR_UNDEFINED)));
+
+          // Works from text focus with Ctrl+K too, without leaking 'k'.
+          f.views.show(1);
+          f.focus.set(f.text);
+          KeyEvent ctrlK =
+              new KeyEvent(
+                  f.text,
+                  KeyEvent.KEY_PRESSED,
+                  0,
+                  InputEvent.CTRL_DOWN_MASK,
+                  KeyEvent.VK_K,
+                  KeyEvent.CHAR_UNDEFINED);
+          assertTrue(f.dispatcher.dispatchKeyEvent(ctrlK));
+          assertEquals(0, f.views.selectedView());
+          assertEquals(2, f.phraseSearches.get());
+          assertTrue(
+              f.dispatcher.dispatchKeyEvent(
+                  new KeyEvent(
+                      f.text,
+                      KeyEvent.KEY_RELEASED,
+                      0,
+                      InputEvent.CTRL_DOWN_MASK,
+                      KeyEvent.VK_K,
+                      KeyEvent.CHAR_UNDEFINED)));
+
+          // Cmd+Shift+K still belongs to Key Images, not phrase search.
+          f.tap(Command.KEY_IMAGES);
+          assertEquals(1, f.views.selectedView());
+          assertEquals(2, f.phraseSearches.get());
+        });
+  }
+
   private static class Fixture {
     final JPanel composer = new JPanel();
     final JPanel viewer = new JPanel();
@@ -292,6 +356,7 @@ class ComposerNavigationShortcutsTest {
     final JButton export = new JButton("Export Instruction Packet");
     final AtomicInteger exports = new AtomicInteger();
     final AtomicInteger activations = new AtomicInteger();
+    final AtomicInteger phraseSearches = new AtomicInteger();
     final AtomicReference<Component> focus = new AtomicReference<>(text);
     final ComposerNavigationShortcuts dispatcher;
 
@@ -312,13 +377,16 @@ class ComposerNavigationShortcutsTest {
                   views,
                   export,
                   component -> component == viewer,
+                  window -> false,
                   () -> {},
                   () -> {
                     assertEquals(2, views.selectedView());
                     activations.incrementAndGet();
                     focus.set(export);
-                  }));
+                  },
+                  phraseSearches::incrementAndGet));
       doReturn(true).when(dispatcher).activeContext(any(), any());
+      doReturn(true).when(dispatcher).activePhraseSearchContext(any());
       doAnswer(ignored -> focus.get()).when(dispatcher).focusOwner();
       dispatcher.updateTooltips();
     }

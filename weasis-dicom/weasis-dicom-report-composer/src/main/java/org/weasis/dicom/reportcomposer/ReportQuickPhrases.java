@@ -26,7 +26,9 @@ final class ReportQuickPhrases {
           phrase(
               "Metal artifact",
               "Metallic susceptibility artifact limits evaluation of surrounding structures."),
-          phrase("Limited sequence", "The [sequence] sequence is limited due to artifact."));
+          phrase(
+              "Limited sequence",
+              "The [sagittal T2/axial T2/coronal/STIR/diffusion] sequence is limited due to [motion/artifact]."));
 
   private ReportQuickPhrases() {}
 
@@ -37,11 +39,11 @@ final class ReportQuickPhrases {
               phrase("Prepatellar edema", "Mild prepatellar soft tissue edema."),
               phrase(
                   "Contusion / OA",
-                  "Mild bone marrow edema involving the [location] may be related to bony contusion or osteoarthrosis."),
+                  "[Mild/Moderate] bone marrow edema involving the [location] may be related to bony contusion or osteoarthrosis."),
               phrase("Condyle friction", "Lateral femoral condyle friction changes."),
               phrase(
                   "Joint effusion",
-                  "Small knee joint effusion, nonspecific and potentially inflammatory."),
+                  "[Small/Moderate/Large] knee joint effusion, nonspecific and potentially inflammatory."),
               phrase("Pretibial edema", "Mild pretibial soft tissue edema."),
               phrase("Quad tendinosis", "Mild quadriceps tendinosis."),
               phrase("Prepatellar bursitis", "Mild prepatellar bursitis."),
@@ -54,17 +56,21 @@ final class ReportQuickPhrases {
                   "Postsurgical changes of ACL reconstruction with metallic susceptibility artifact limiting evaluation of surrounding structures."));
       case ANKLE ->
           List.of(
-              phrase("Post tib tenosyn", "Minimal posterior tibial tenosynovitis."),
+              phrase("Post tib tenosyn", "[Minimal/Mild/Moderate] posterior tibial tenosynovitis."),
               phrase(
                   "Post joint fluid",
-                  "Small posterior ankle joint effusion, nonspecific and potentially inflammatory."),
-              phrase("ATFL sprain", "Mild sprain of the anterior talofibular ligament."),
-              phrase("AITFL sprain", "Mild sprain of the anterior inferior tibiofibular ligament."),
-              phrase("Peroneal tenosyn", "Mild tenosynovitis of the [peroneal tendon]."),
-              phrase("Soft tissue edema", "Soft tissue swelling along the [location] ankle."),
+                  "[Small/Moderate] posterior ankle joint effusion, nonspecific and potentially inflammatory."),
+              phrase("ATFL sprain", "[Mild/Moderate] sprain of the anterior talofibular ligament."),
+              phrase("AITFL sprain", "[Mild/Moderate] sprain of the anterior inferior tibiofibular ligament."),
+              phrase(
+                  "Peroneal tenosyn",
+                  "[Minimal/Mild/Moderate] tenosynovitis of the [peroneal/peroneus brevis/peroneus longus] tendon."),
+              phrase(
+                  "Soft tissue edema",
+                  "Soft tissue swelling along the [anterior/posterior/medial/lateral] ankle."),
               phrase(
                   "Anterior joint fluid",
-                  "Small anterior ankle joint effusion, nonspecific and potentially inflammatory."),
+                  "[Small/Moderate] anterior ankle joint effusion, nonspecific and potentially inflammatory."),
               phrase(
                   "AITFL partial tear",
                   "Partial tear of the anterior inferior tibiofibular ligament."),
@@ -78,31 +84,33 @@ final class ReportQuickPhrases {
               phrase("L5 pars defect", "L5 pars defect."),
               phrase(
                   "Dorsal lipo",
-                  "Dorsal epidural lipomatosis at [levels] contributes to spinal canal stenosis."),
+                  "Dorsal epidural lipomatosis at [L1-2+L2-3+L3-4+L4-5+L5-S1] contributes to spinal canal stenosis."),
               phrase(
                   "Hemangioma",
                   "T2 hyperintense lesion in the [level] vertebral body, likely an intraosseous hemangioma."),
-              phrase("Compression", "Mild compression deformity of [level]."),
-              phrase("Possible pars defect", "Possible L5 pars defect."),
+              phrase("Compression", "[Mild/Moderate/Severe] compression deformity of [L1/L2/L3/L4/L5]."),
+              phrase("Possible pars defect", "Possible [L5/L4] pars defect."),
               phrase(
                   "Posterior fusion",
-                  "Postsurgical changes of posterior decompression and instrumented fusion at [levels], with metallic susceptibility artifact limiting evaluation of surrounding structures."),
-              phrase("Hemilaminectomy", "Hemilaminectomy at [level]."),
-              phrase("Lateral recess", "Narrowing of the [side] lateral recess at [level]."),
+                  "Postsurgical changes of posterior decompression and instrumented fusion at [L1-2+L2-3+L3-4+L4-5+L5-S1], with metallic susceptibility artifact limiting evaluation of surrounding structures."),
+              phrase("Hemilaminectomy", "Hemilaminectomy at [L1/L2/L3/L4/L5/L4-5/L5-S1]."),
+              phrase(
+                  "Lateral recess",
+                  "Narrowing of the [right/left/bilateral] lateral recess at [L1-2+L2-3+L3-4+L4-5+L5-S1]."),
               phrase("Perineural cysts", "Small perineural cysts at S1 and S2."));
       case CERVICAL_SPINE ->
           List.of(
               phrase(
                   "ACDF changes",
-                  "Postsurgical changes of ACDF at [levels], with metallic susceptibility artifact limiting evaluation of surrounding structures."),
-              phrase("Sag T2 limited", "Sagittal T2 sequence is limited due to artifact."),
+                  "Postsurgical changes of ACDF at [C3-4+C4-5+C5-6+C6-7+C7-T1], with metallic susceptibility artifact limiting evaluation of surrounding structures."),
+              phrase("Sag T2 limited", "Sagittal T2 sequence is limited due to [motion/artifact]."),
               phrase(
                   "PLL thickening",
-                  "Thickening of the posterior longitudinal ligament at [levels] causes [degree] spinal canal stenosis."),
+                  "Thickening of the posterior longitudinal ligament at [C2-3+C3-4+C4-5+C5-6+C6-7] causes [mild/moderate/severe] spinal canal stenosis."),
               phrase(
                   "Congenital fusion",
-                  "Congenital fusion of the [levels] vertebral bodies and posterior elements."),
-              phrase("Oral artifact", "Oral cavity artifact obscures portions of [levels]."),
+                  "Congenital fusion of the [C2-3/C3-4/C4-5/C5-6/C6-7] vertebral bodies [and posterior elements]."),
+              phrase("Oral artifact", "Oral cavity artifact obscures portions of [C1-2+C2-3+C3-4]."),
               phrase(
                   "Lipid-poor hemang",
                   "T2 hyperintense lesion in the [level] vertebral body is nonspecific and could represent a lipid-poor hemangioma."));
@@ -113,12 +121,14 @@ final class ReportQuickPhrases {
           List.of(
               phrase(
                   "Insertion traction",
-                  "Cystic changes at the insertion of the [tendon], related to traction."),
+                  "Cystic changes at the insertion of the [supraspinatus/infraspinatus/subscapularis], related to traction."),
               phrase("Cuff repair", "Postsurgical changes related to rotator cuff repair."),
-              phrase("Cuff atrophy", "Atrophy of the [muscles] muscles."),
+              phrase(
+                  "Cuff atrophy",
+                  "Atrophy of the [supraspinatus+infraspinatus+subscapularis+teres minor] muscles."),
               phrase(
                   "Tear + tendinosis",
-                  "Partial tear of the [tendon] on a background of tendinosis."),
+                  "Partial tear of the [supraspinatus/infraspinatus/subscapularis] on a background of tendinosis."),
               phrase(
                   "Ant supraspinatus",
                   "Tear of the anterior fibers of the supraspinatus at the footprint."),
@@ -127,7 +137,7 @@ final class ReportQuickPhrases {
                   "A [size] [location] paralabral cyst suggests an occult tear of the adjacent labrum."),
               phrase(
                   "Insertional enthesitis",
-                  "Bone marrow edema at the insertion of the [tendon], related to enthesitis."),
+                  "Bone marrow edema at the insertion of the [supraspinatus/infraspinatus/subscapularis], related to enthesitis."),
               phrase("Diffuse labral tear", "Diffuse tearing of the labrum."),
               phrase("AC ligament tear", "Partial tear of the acromioclavicular ligament."));
       case WRIST ->
@@ -157,17 +167,20 @@ final class ReportQuickPhrases {
                   "Skull base artifact", "Anterior skull base evaluation is limited by artifact."));
       case HIP ->
           List.of(
-              phrase("Troch bursitis", "Minimal [side] greater trochanteric bursitis."),
+              phrase(
+                  "Troch bursitis",
+                  "[Minimal/Mild/Moderate] [right/left/bilateral] greater trochanteric bursitis."),
               phrase(
                   "Paralabral cyst",
-                  "A [size] [side] paralabral cyst suggests an underlying labral tear."),
+                  "A [size] [right/left] paralabral cyst suggests an underlying labral tear."),
               phrase(
                   "Acetabular cysts",
-                  "Subchondral cystic change of the [side] acetabulum, related to osteoarthrosis."),
+                  "Subchondral cystic change of the [right/left/bilateral] acetabulum, related to osteoarthrosis."),
               phrase(
                   "Gluteus med tear",
-                  "Partial tear of the [side] gluteus medius tendon insertion on the greater trochanter."));
-      case ELBOW -> List.of(phrase("Extensor tendinosis", "Mild common extensor tendinosis."));
+                  "Partial tear of the [right/left/bilateral] gluteus medius tendon insertion on the greater trochanter."));
+      case ELBOW ->
+          List.of(phrase("Extensor tendinosis", "[Mild/Moderate/Severe] common extensor tendinosis."));
       case FOOT ->
           List.of(
               phrase(

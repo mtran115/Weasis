@@ -73,4 +73,17 @@ class PhraseBlanksTest {
     EditResult strippedMid = PhraseBlanks.remove(middle, mid);
     assertEquals("A cyst in the lunate.", strippedMid.text());
   }
+
+  @Test
+  void autoModularizeConvertsHardcodedDetailsWithoutTouchingExistingBrackets() {
+    String raw = "Mild 1.4cm cyst in the right kidney and reactive changes at L4-5.";
+    assertEquals(
+        "[Mild/Moderate/Severe] [size] cm cyst in the [right/left/bilateral] kidney and reactive changes at [L1-2+L2-3+L3-4+L4-5+L5-S1].",
+        PhraseBlanks.autoModularize(raw));
+
+    String alreadyBracketed = "Existing [right/left] text with 8 mm cyst at C5-6.";
+    assertEquals(
+        "Existing [right/left] text with [size] mm cyst at [C2-3+C3-4+C4-5+C5-6+C6-7+C7-T1].",
+        PhraseBlanks.autoModularize(alreadyBracketed));
+  }
 }

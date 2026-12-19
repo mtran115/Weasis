@@ -116,13 +116,30 @@ final class ShortcutDialogs {
     fields.add(new JLabel("Category"));
     fields.add(category);
     fields.add(pinned);
+    JLabel feedback = new JLabel("Saving leaves the selected study text unchanged.");
     JPanel center = new JPanel(new BorderLayout(0, 5));
-    center.add(
+    JPanel textHeader = new JPanel(new BorderLayout(8, 0));
+    textHeader.add(
         new JLabel(
             "Shortcut text · [a/b] choices · [a+b] multi-select · [optional] · [size]"),
-        BorderLayout.NORTH);
+        BorderLayout.CENTER);
+    JButton autoBracket = new JButton("Auto-bracket");
+    autoBracket.setToolTipText(
+        "Convert hardcoded measurements, sides, severities, and spine levels into [...] blanks");
+    autoBracket.addActionListener(
+        event -> {
+          String before = text.getText();
+          String updated = PhraseBlanks.autoModularize(before);
+          if (updated.equals(before)) {
+            feedback.setText("No additional measurements, sides, severities, or levels found.");
+          } else {
+            text.setText(updated);
+            feedback.setText("Converted details into modular [...] blanks.");
+          }
+        });
+    textHeader.add(autoBracket, BorderLayout.EAST);
+    center.add(textHeader, BorderLayout.NORTH);
     center.add(new JScrollPane(text), BorderLayout.CENTER);
-    JLabel feedback = new JLabel("Saving leaves the selected study text unchanged.");
     JButton save = new JButton("Save");
     save.addActionListener(
         event -> {

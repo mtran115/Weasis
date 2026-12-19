@@ -37,6 +37,8 @@ import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.AWTEventListener;
+import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.io.File;
@@ -56,12 +58,15 @@ import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
+import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
+import javax.swing.InputMap;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JMenuItem;
@@ -72,6 +77,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
+import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
@@ -549,6 +555,22 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     ComposerWindowSupport.activateWindow(SwingUtilities.getWindowAncestor(this), focusTarget);
   }
 
+  private void activatePhraseSearch() {
+    if (currentDraft == null) return;
+    showDockable();
+    if (ExtendedMode.MINIMIZED.equals(dockable.getExtendedMode())) {
+      dockable.setExtendedMode(ExtendedMode.NORMALIZED);
+    }
+    views.show(ComposerViewLayout.COMPOSE);
+    JTextField searchField = reportQuickPhrases.searchField();
+    dockable.toFront(searchField);
+    ComposerWindowSupport.activateWindow(SwingUtilities.getWindowAncestor(this), searchField);
+    reportQuickPhrases.scrollRectToVisible(
+        new Rectangle(0, 0, reportQuickPhrases.getWidth(), reportQuickPhrases.getHeight()));
+    reportQuickPhrases.focusSearch();
+    SwingUtilities.invokeLater(reportQuickPhrases::focusSearch);
+  }
+
   @Override
   protected void changeToolWindowAnchor(CLocation clocation) {
     GuiExecutor.execute(this::updatePopOutButton);
@@ -570,8 +592,10 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
             views,
             exportButton,
             this::isNavigationViewerFocus,
+            this::isViewerWindow,
             this::cancelKeyImagePreview,
-            this::activateComposerPreview);
+            this::activateComposerPreview,
+            this::activatePhraseSearch);
     navigationShortcuts.updateTooltips();
     markingMode =
         new AiMarkingMode(
@@ -2548,6 +2572,18 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     if (pendingGenericInput) {
       showWarning(
           "Add or update the unfinished finding before completing this case. Your text is saved in the local draft.");
+      return;
+    }
+    var unfilledBlank = reportQuickPhrases.focusFirstBlank();
+    if (unfilledBlank.isPresent()) {
+      views.show(ComposerViewLayout.COMPOSE);
+      reportInstructions.scrollRectToVisible(
+          new Rectangle(0, 0, reportInstructions.getWidth(), reportInstructions.getHeight()));
+      reportQuickPhrases.focusFirstBlank();
+      showWarning(
+          "Fill or remove the bracketed detail "
+              + unfilledBlank.get().raw()
+              + " before exporting this case.");
       return;
     }
     draftSaveTimer.stop();

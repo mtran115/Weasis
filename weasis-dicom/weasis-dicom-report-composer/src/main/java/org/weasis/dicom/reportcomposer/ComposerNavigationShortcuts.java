@@ -51,8 +51,10 @@ final class ComposerNavigationShortcuts implements KeyEventDispatcher {
   private final ComposerViewLayout views;
   private final JButton exportButton;
   private final Predicate<Component> viewerFocus;
+  private final Predicate<Window> viewerWindow;
   private final Runnable beforeNavigation;
   private final Runnable activateComposer;
+  private final Runnable focusPhraseSearch;
   private final ShortcutManager shortcuts = ShortcutManager.getInstance();
   private final Set<Integer> heldKeys = new HashSet<>();
   private final PropertyChangeListener shortcutListener =
@@ -67,12 +69,34 @@ final class ComposerNavigationShortcuts implements KeyEventDispatcher {
       Predicate<Component> viewerFocus,
       Runnable beforeNavigation,
       Runnable activateComposer) {
+    this(
+        composer,
+        views,
+        exportButton,
+        viewerFocus,
+        window -> false,
+        beforeNavigation,
+        activateComposer,
+        null);
+  }
+
+  ComposerNavigationShortcuts(
+      JComponent composer,
+      ComposerViewLayout views,
+      JButton exportButton,
+      Predicate<Component> viewerFocus,
+      Predicate<Window> viewerWindow,
+      Runnable beforeNavigation,
+      Runnable activateComposer,
+      Runnable focusPhraseSearch) {
     this.composer = composer;
     this.views = views;
     this.exportButton = exportButton;
     this.viewerFocus = viewerFocus;
+    this.viewerWindow = viewerWindow;
     this.beforeNavigation = beforeNavigation;
     this.activateComposer = activateComposer;
+    this.focusPhraseSearch = focusPhraseSearch;
   }
 
   void install() {
@@ -124,6 +148,30 @@ final class ComposerNavigationShortcuts implements KeyEventDispatcher {
         && MenuSelectionManager.defaultManager().getSelectedPath().length == 0;
   }
 
+  boolean activePhraseSearchContext(Component focus) {
+    Window active = KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
+    if (active == null
+        || !composer.isDisplayable()
+        || !composer.isEnabled()
+        || !views.component().isEnabled()
+        || MenuSelectionManager.defaultManager().getSelectedPath().length != 0) {
+      return false;
+    }
+    if (focus != null && acceptsFocus(focus) && active == SwingUtilities.getWindowAncestor(focus)) {
+      return true;
+    }
+    Window composerWindow = SwingUtilities.getWindowAncestor(composer);
+    return active == composerWindow
+        || (viewerWindow.test(active)
+            && (focus == null || active == SwingUtilities.getWindowAncestor(focus)));
+  }
+
+  private static boolean isPhraseSearchShortcut(KeyEvent event) {
+    if (event.getKeyCode() != KeyEvent.VK_K) return false;
+    int modifiers = event.getModifiersEx();
+    return modifiers == InputEvent.META_DOWN_MASK || modifiers == InputEvent.CTRL_DOWN_MASK;
+  }
+
   Component focusOwner() {
     return KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
   }
@@ -151,6 +199,18 @@ final class ComposerNavigationShortcuts implements KeyEventDispatcher {
     if (focus instanceof JTextComponent
         && (event.getModifiersEx() & (InputEvent.META_DOWN_MASK | InputEvent.CTRL_DOWN_MASK)) == 0)
       return false;
+    if (focusPhraseSearch != null && isPhraseSearchShortcut(event)) {
+      if (!activePhraseSearchContext(focus)) return false;
+      heldKeys.add(event.getKeyCode());
+      swallowTyped = true;
+      consume(event);
+      if (views.isEnabledAt(ComposerViewLayout.COMPOSE)) {
+        beforeNavigation.run();
+        views.show(ComposerViewLayout.COMPOSE);
+        focusPhraseSearch.run();
+      }
+      return true;
+    }
     for (Command command : Command.values()) {
       if (shortcuts.matches(command.id, event)) {
         if (!activeContext(focus, command)) return false;

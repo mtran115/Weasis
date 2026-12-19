@@ -144,16 +144,17 @@ class QuickPhraseBarTest {
         () -> {
           Fixture f = new Fixture(ExamTemplate.KNEE);
           f.text.setText("Existing study text.");
-          JMenuItem extra = menuItem(f.bar, "Prepatellar bursitis");
+          JMenuItem extra = menuItem(f.bar, "ACL reconstruction");
           extra.doClick(0);
-          assertTrue(f.text.getText().contains("Mild prepatellar bursitis."));
+          assertTrue(f.text.getText().contains("Postsurgical changes of ACL reconstruction"));
           String before = f.text.getText();
           f.bar.setExam(ExamTemplate.ANKLE);
           assertEquals(before, f.text.getText());
           button(f.bar, "Post tib tenosyn").doClick(0);
-          assertTrue(f.text.getText().contains("Minimal posterior tibial tenosynovitis."));
+          assertTrue(f.text.getText().contains("posterior tibial tenosynovitis."));
           extra.doClick(0);
-          assertEquals(1, f.text.getText().split("Mild prepatellar bursitis", -1).length - 1);
+          assertEquals(
+              1, f.text.getText().split("ACL reconstruction", -1).length - 1);
         });
   }
 
@@ -164,7 +165,7 @@ class QuickPhraseBarTest {
           Fixture f = new Fixture(ExamTemplate.LUMBAR_SPINE);
           button(f.bar, "Hemangioma").doClick(0);
           assertEquals("[level]", f.text.getSelectedText());
-          JMenuItem old = menuItem(f.bar, "Posterior fusion");
+          JMenuItem old = menuItem(f.bar, "Perineural cysts");
           f.bar.setAvailable(false);
           f.text.setEnabled(false);
           f.bar.insert(ReportQuickPhrases.MOTION);
@@ -189,19 +190,22 @@ class QuickPhraseBarTest {
           Fixture f = new Fixture(ExamTemplate.KNEE);
           f.bar.setContext(ExamTemplate.KNEE, "study-a");
           String first = button(f.bar, "Prepatellar edema").getText();
-          menuItem(f.bar, "Popliteal cyst").doClick(0);
-          menuItem(f.bar, "Popliteal cyst").doClick(0);
+          menuItem(f.bar, "ACL reconstruction").doClick(0);
+          menuItem(f.bar, "ACL reconstruction").doClick(0);
           assertEquals(first, button(f.bar, "Prepatellar edema").getText());
-          assertNull(button(f.bar, "Popliteal cyst"));
+          assertNull(button(f.bar, "ACL reconstruction"));
           f.bar.setContext(ExamTemplate.KNEE, "study-a");
-          assertNull(button(f.bar, "Popliteal cyst"));
+          assertNull(button(f.bar, "ACL reconstruction"));
           var used =
               f.library
-                  .duplicate(ExamTemplate.KNEE.name(), "Small popliteal cyst.", null)
+                  .duplicate(
+                      ExamTemplate.KNEE.name(),
+                      "Postsurgical changes of ACL reconstruction with metallic susceptibility artifact limiting evaluation of surrounding structures.",
+                      null)
                   .orElseThrow();
           assertEquals(2, used.usesFor(ExamTemplate.KNEE));
           f.bar.setContext(ExamTemplate.KNEE, "study-b");
-          assertNotNull(button(f.bar, "Popliteal cyst"));
+          assertNotNull(button(f.bar, "ACL reconstruction"));
           assertEquals(used.id(), f.library.ranked(ExamTemplate.KNEE).getFirst().id());
           var pinned =
               f.library.save(
@@ -240,8 +244,8 @@ class QuickPhraseBarTest {
           List<String> texts = items.stream().map(JMenuItem::getText).toList();
           assertTrue(texts.indexOf("Zz custom") > texts.indexOf("Unsorted"));
           assertTrue(
-              texts.indexOf("Prepatellar bursitis")
-                  > texts.indexOf(ShortcutCategory.SOFT_TISSUE_INCIDENTAL.label()));
+              texts.indexOf("ACL reconstruction")
+                  > texts.indexOf(ShortcutCategory.POSTOP_HARDWARE.label()));
           menuItem(f.bar, "Zz custom").doClick(0);
           assertEquals("custom wording to file", f.text.getText().strip());
         });
@@ -412,6 +416,26 @@ class QuickPhraseBarTest {
           assertTrue(f.key(KeyEvent.VK_ENTER, 0).isConsumed());
           assertEquals("Congenital fusion of C5-6 and posterior elements.", f.text.getText());
           assertFalse(f.bar.choiceStripPanel().isVisible());
+        });
+  }
+
+  @Test
+  void highlightsUnfilledBlanksAndFocusFirstBlankFindsRemainingOnes() throws Exception {
+    SwingUtilities.invokeAndWait(
+        () -> {
+          Fixture f = new Fixture(ExamTemplate.LUMBAR_SPINE);
+          f.text.setText("First line.\nA [size] cm [right/left] cyst.");
+          assertEquals(2, f.text.getHighlighter().getHighlights().length);
+
+          var first = f.bar.focusFirstBlank();
+          assertTrue(first.isPresent());
+          assertEquals("[size]", first.get().raw());
+          assertEquals("[size]", f.text.getSelectedText());
+          assertTrue(f.bar.choiceStripPanel().isVisible());
+
+          f.text.setText("All blanks filled.");
+          assertEquals(0, f.text.getHighlighter().getHighlights().length);
+          assertTrue(f.bar.focusFirstBlank().isEmpty());
         });
   }
 
