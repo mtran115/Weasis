@@ -13,6 +13,7 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
@@ -27,12 +28,15 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
@@ -47,9 +51,11 @@ import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.JToggleButton;
 import javax.swing.Popup;
 import javax.swing.PopupFactory;
 import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.event.PopupMenuEvent;
@@ -59,6 +65,9 @@ import javax.swing.text.JTextComponent;
 import javax.swing.text.Position;
 import org.weasis.core.ui.recorder.InteractionRecorder;
 import org.weasis.dicom.reportcomposer.MriFindingCatalog.ExamTemplate;
+import org.weasis.dicom.reportcomposer.PhraseBlanks.Blank;
+import org.weasis.dicom.reportcomposer.PhraseBlanks.EditResult;
+import org.weasis.dicom.reportcomposer.PhraseBlanks.Kind;
 import org.weasis.dicom.reportcomposer.ReportQuickPhrases.Phrase;
 import org.weasis.dicom.reportcomposer.ShortcutLibrary.Shortcut;
 
@@ -93,6 +102,18 @@ final class QuickPhraseBar extends JPanel {
   private final JScrollPane searchScroll = new JScrollPane(searchList);
   // A Popup, not a JPopupMenu: menus capture arrow, Enter and Esc keys the search field needs.
   private Popup searchPopup;
+  private Dimension searchPopupSize;
+  private Point searchPopupLocation;
+  // Inline bracket chooser shown right above the editor whenever a [blank] is active.
+  private final JPanel choiceStrip = new JPanel(new BorderLayout(0, 3));
+  private final JLabel choiceTitle = new JLabel();
+  private final JPanel choiceOptions = new WrapPanel(4, 3);
+  private final JButton prevBlankButton = miniButton("◀");
+  private final JButton nextBlankButton = miniButton("▶");
+  private final JButton removeBlankButton = miniButton("×");
+  private Blank activeBlank;
+  private final Set<String> multiPicked = new LinkedHashSet<>();
+  private boolean swallowNextKeyTyped;
 
   QuickPhraseBar(JTextArea target) {
     this(target, ShortcutLibrary.openDefault());
@@ -154,11 +175,14 @@ final class QuickPhraseBar extends JPanel {
         });
     commonRow.add(manage);
     add(commonRow, BorderLayout.CENTER);
-    JLabel hint = new JLabel("Quick add · edit highlighted details · Tab for next");
+    JLabel hint = new JLabel("Quick add · click or press 1–9 for [choices] · Tab next");
     hint.setFont(hint.getFont().deriveFont(11f));
-    JPanel footer = new JPanel(new BorderLayout());
+    configureChoiceStrip();
+    JPanel footer = new JPanel(new BorderLayout(0, 3));
     footer.setOpaque(false);
-    footer.add(hint, BorderLayout.NORTH);
+    JPanel statusBlock = new JPanel(new BorderLayout());
+    statusBlock.setOpaque(false);
+    statusBlock.add(hint, BorderLayout.NORTH);
     JPanel statusRow = new JPanel(new BorderLayout());
     statusRow.setOpaque(false);
     saveStatus.setFont(saveStatus.getFont().deriveFont(11f));
@@ -171,18 +195,52 @@ final class QuickPhraseBar extends JPanel {
           observeSave();
         });
     statusRow.add(retry, BorderLayout.EAST);
-    footer.add(statusRow, BorderLayout.SOUTH);
+    statusBlock.add(statusRow, BorderLayout.SOUTH);
+    footer.add(statusBlock, BorderLayout.NORTH);
+    footer.add(choiceStrip, BorderLayout.SOUTH);
     add(footer, BorderLayout.SOUTH);
-    target.addCaretListener(event -> updateAddButton());
-    target.addPropertyChangeListener("enabled", event -> updateAddButton());
-    target.addPropertyChangeListener("editable", event -> updateAddButton());
+    target.addCaretListener(
+        event -> {
+          updateAddButton();
+          refreshChoiceStrip();
+        });
+    target.addPropertyChangeListener(
+        "enabled",
+        event -> {
+          updateAddButton();
+          refreshChoiceStrip();
+        });
+    target.addPropertyChangeListener(
+        "editable",
+        event -> {
+          updateAddButton();
+          refreshChoiceStrip();
+        });
+    target.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mouseReleased(MouseEvent event) {
+            if (!canInsert() || event.isPopupTrigger()) return;
+            if (target.getSelectionStart() == target.getSelectionEnd()) {
+              PhraseBlanks.atSelection(target.getText(), target.getCaretPosition(), target.getCaretPosition())
+                  .ifPresent(blank -> target.select(blank.start(), blank.end()));
+            }
+          }
+        });
     target.addKeyListener(
         new KeyAdapter() {
           @Override
           public void keyPressed(KeyEvent event) {
-            if (event.getKeyCode() == KeyEvent.VK_TAB
-                && (event.getModifiersEx() & ~KeyEvent.SHIFT_DOWN_MASK) == 0
-                && selectNextDetail(event.isShiftDown())) {
+            swallowNextKeyTyped = false;
+            if (handleEditorKeyPressed(event)) {
+              event.consume();
+            }
+          }
+
+          @Override
+          public void keyTyped(KeyEvent event) {
+            if (swallowNextKeyTyped) {
+              swallowNextKeyTyped = false;
               event.consume();
             }
           }
@@ -235,6 +293,9 @@ final class QuickPhraseBar extends JPanel {
       dismissMenu();
       clearSnippet();
       clearSearch();
+      hideChoiceStrip();
+    } else {
+      refreshChoiceStrip();
     }
   }
 
@@ -346,20 +407,29 @@ final class QuickPhraseBar extends JPanel {
   }
 
   private void showSearchResults() {
-    hideSearchResults();
-    if (!search.isShowing()) return;
+    if (!search.isShowing()) {
+      hideSearchResults();
+      return;
+    }
     int rows = Math.min(searchModel.size(), SEARCH_RESULTS);
     Dimension cell =
         searchList
             .getCellRenderer()
             .getListCellRendererComponent(searchList, searchModel.get(0), 0, false, false)
             .getPreferredSize();
-    searchScroll.setPreferredSize(
-        new Dimension(Math.max(search.getWidth(), 320), cell.height * rows + 6));
+    Dimension size = new Dimension(Math.max(search.getWidth(), 320), cell.height * rows + 6);
     Point location = search.getLocationOnScreen();
-    searchPopup =
-        PopupFactory.getSharedInstance()
-            .getPopup(search, searchScroll, location.x, location.y + search.getHeight());
+    Point anchor = new Point(location.x, location.y + search.getHeight());
+    if (searchPopup != null && size.equals(searchPopupSize) && anchor.equals(searchPopupLocation)) {
+      searchList.revalidate();
+      searchList.repaint();
+      return;
+    }
+    hideSearchResults();
+    searchScroll.setPreferredSize(size);
+    searchPopupSize = size;
+    searchPopupLocation = anchor;
+    searchPopup = PopupFactory.getSharedInstance().getPopup(search, searchScroll, anchor.x, anchor.y);
     searchPopup.show();
   }
 
@@ -367,6 +437,8 @@ final class QuickPhraseBar extends JPanel {
     if (searchPopup != null) {
       searchPopup.hide();
       searchPopup = null;
+      searchPopupSize = null;
+      searchPopupLocation = null;
     }
   }
 
@@ -658,6 +730,349 @@ final class QuickPhraseBar extends JPanel {
     if (!selectNextDetail(false)) {
       target.setCaretPosition(insertedStart + phrase.text().length());
     }
+    refreshChoiceStrip();
+  }
+
+  private void configureChoiceStrip() {
+    choiceStrip.setBorder(
+        BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(UIManager.getColor("Component.borderColor")),
+            BorderFactory.createEmptyBorder(4, 6, 4, 6)));
+    choiceStrip.setVisible(false);
+    choiceTitle.setFont(choiceTitle.getFont().deriveFont(Font.BOLD, 11f));
+    JPanel header = new JPanel(new BorderLayout(4, 0));
+    header.setOpaque(false);
+    header.add(choiceTitle, BorderLayout.CENTER);
+    JPanel nav = new JPanel(new FlowLayout(FlowLayout.TRAILING, 2, 0));
+    nav.setOpaque(false);
+    prevBlankButton.setToolTipText("Previous blank (Shift+Tab)");
+    prevBlankButton.addActionListener(event -> navigateBlank(true));
+    nextBlankButton.setToolTipText("Next blank (Tab)");
+    nextBlankButton.addActionListener(event -> navigateBlank(false));
+    removeBlankButton.setToolTipText("Remove this blank");
+    removeBlankButton.addActionListener(event -> removeActiveBlank());
+    nav.add(prevBlankButton);
+    nav.add(nextBlankButton);
+    nav.add(removeBlankButton);
+    header.add(nav, BorderLayout.EAST);
+    choiceOptions.setOpaque(false);
+    choiceStrip.add(header, BorderLayout.NORTH);
+    choiceStrip.add(choiceOptions, BorderLayout.CENTER);
+  }
+
+  private static JButton miniButton(String text) {
+    JButton button = new JButton(text);
+    button.setFont(button.getFont().deriveFont(11f));
+    button.setMargin(new Insets(1, 5, 1, 5));
+    button.setFocusable(false);
+    return button;
+  }
+
+  private static JButton choiceButton(String text) {
+    JButton button = new JButton(text);
+    button.setFont(button.getFont().deriveFont(11.5f));
+    button.setMargin(new Insets(2, 6, 2, 6));
+    button.setFocusable(false);
+    return button;
+  }
+
+  private static JToggleButton multiChoiceButton(String text) {
+    JToggleButton button = new JToggleButton(text);
+    button.setFont(button.getFont().deriveFont(11.5f));
+    button.setMargin(new Insets(2, 6, 2, 6));
+    button.setFocusable(false);
+    return button;
+  }
+
+  JPanel choiceStripPanel() {
+    return choiceStrip;
+  }
+
+  Blank activeBlank() {
+    return activeBlank;
+  }
+
+  private boolean handleEditorKeyPressed(KeyEvent event) {
+    if (!canInsert()) return false;
+    int modifiers = event.getModifiersEx();
+    int code = event.getKeyCode();
+    if (code == KeyEvent.VK_TAB && (modifiers & ~KeyEvent.SHIFT_DOWN_MASK) == 0) {
+      if (activeBlank != null && activeBlank.kind() == Kind.MULTI_CHOICE && !multiPicked.isEmpty()) {
+        applyMultiSelection();
+        return true;
+      }
+      return selectNextDetail(event.isShiftDown());
+    }
+    if (activeBlank == null || modifiers != 0) return false;
+    boolean fullSelected =
+        target.getSelectionStart() == activeBlank.start()
+            && target.getSelectionEnd() == activeBlank.end();
+    if (code == KeyEvent.VK_ESCAPE) {
+      int end = activeBlank.end();
+      multiPicked.clear();
+      target.setCaretPosition(Math.min(end, target.getDocument().getLength()));
+      hideChoiceStrip();
+      return true;
+    }
+    if (fullSelected && activeBlank.hasChoices()) {
+      int digit = digitChoiceIndex(code);
+      if (digit >= 0 && digit < activeBlank.options().size()) {
+        swallowNextKeyTyped = true;
+        if (activeBlank.kind() == Kind.SINGLE_CHOICE) {
+          applyChoice(activeBlank.options().get(digit));
+        } else {
+          toggleMultiOption(activeBlank.options().get(digit));
+        }
+        return true;
+      }
+    }
+    if (code == KeyEvent.VK_ENTER) {
+      if (activeBlank.kind() == Kind.MULTI_CHOICE && !multiPicked.isEmpty()) {
+        swallowNextKeyTyped = true;
+        applyMultiSelection();
+        return true;
+      }
+      if (fullSelected && activeBlank.kind() == Kind.OPTIONAL_DEFAULT) {
+        swallowNextKeyTyped = true;
+        applyChoice(activeBlank.inner());
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static int digitChoiceIndex(int keyCode) {
+    if (keyCode >= KeyEvent.VK_1 && keyCode <= KeyEvent.VK_9) return keyCode - KeyEvent.VK_1;
+    if (keyCode >= KeyEvent.VK_NUMPAD1 && keyCode <= KeyEvent.VK_NUMPAD9)
+      return keyCode - KeyEvent.VK_NUMPAD1;
+    return -1;
+  }
+
+  private void refreshChoiceStrip() {
+    if (!canInsert()) {
+      hideChoiceStrip();
+      return;
+    }
+    String text = target.getText();
+    Blank found =
+        PhraseBlanks.atSelection(text, target.getSelectionStart(), target.getSelectionEnd())
+            .orElse(null);
+    if (found == null) {
+      hideChoiceStrip();
+      return;
+    }
+    boolean changed = !found.equals(activeBlank);
+    activeBlank = found;
+    if (changed) {
+      multiPicked.clear();
+    }
+    List<Blank> allBlanks = PhraseBlanks.findAll(text);
+    int position = allBlanks.indexOf(found);
+    String counter =
+        allBlanks.size() > 1 && position >= 0
+            ? " · " + (position + 1) + "/" + allBlanks.size()
+            : "";
+    prevBlankButton.setVisible(allBlanks.size() > 1);
+    nextBlankButton.setVisible(allBlanks.size() > 1);
+    prevBlankButton.setEnabled(position > 0);
+    nextBlankButton.setEnabled(position >= 0 && position < allBlanks.size() - 1);
+    String heading =
+        switch (found.kind()) {
+          case SINGLE_CHOICE -> "Choose (click or 1–" + Math.min(9, found.options().size()) + ")" + counter;
+          case MULTI_CHOICE -> "Pick 1 or more (Enter/Apply)" + counter;
+          case OPTIONAL_DEFAULT -> "Optional detail" + counter;
+          case FREE_FILL -> "Type [" + found.inner() + "]" + counter;
+        };
+    choiceTitle.setText(heading);
+    rebuildChoiceButtons(found);
+    choiceStrip.setVisible(true);
+    choiceStrip.revalidate();
+    choiceStrip.repaint();
+    revalidate();
+  }
+
+  private void rebuildChoiceButtons(Blank blank) {
+    choiceOptions.removeAll();
+    switch (blank.kind()) {
+      case SINGLE_CHOICE -> {
+        for (int i = 0; i < blank.options().size(); i++) {
+          String option = blank.options().get(i);
+          String prefix = i < 9 ? (i + 1) + " " : "";
+          JButton pill = choiceButton(prefix + option);
+          pill.addActionListener(event -> applyChoice(option));
+          choiceOptions.add(pill);
+        }
+      }
+      case MULTI_CHOICE -> {
+        for (int i = 0; i < blank.options().size(); i++) {
+          String option = blank.options().get(i);
+          String prefix = i < 9 ? (i + 1) + " " : "";
+          JToggleButton pill = multiChoiceButton(prefix + option);
+          pill.setSelected(multiPicked.contains(option));
+          pill.addActionListener(event -> toggleMultiOption(option));
+          choiceOptions.add(pill);
+        }
+        JButton apply =
+            choiceButton(multiPicked.isEmpty() ? "Apply" : "Apply (" + multiPicked.size() + ")");
+        apply.setEnabled(!multiPicked.isEmpty());
+        apply.addActionListener(event -> applyMultiSelection());
+        choiceOptions.add(apply);
+      }
+      case OPTIONAL_DEFAULT -> {
+        JButton keep = choiceButton("↵ Keep \"" + shortLabel(blank.inner()) + "\"");
+        keep.setToolTipText("Keep without brackets (Enter)");
+        keep.addActionListener(event -> applyChoice(blank.inner()));
+        choiceOptions.add(keep);
+      }
+      case FREE_FILL -> {
+        JLabel note = new JLabel("Type directly to replace, or click × to remove.");
+        note.setFont(note.getFont().deriveFont(11f));
+        choiceOptions.add(note);
+      }
+    }
+  }
+
+  private void toggleMultiOption(String option) {
+    if (activeBlank == null || activeBlank.kind() != Kind.MULTI_CHOICE) return;
+    if (!multiPicked.remove(option)) {
+      multiPicked.add(option);
+    }
+    rebuildChoiceButtons(activeBlank);
+    choiceOptions.revalidate();
+    choiceOptions.repaint();
+  }
+
+  private void applyMultiSelection() {
+    if (activeBlank == null || multiPicked.isEmpty()) return;
+    // Preserve the option order shown on the buttons.
+    List<String> ordered =
+        activeBlank.options().stream().filter(multiPicked::contains).toList();
+    applyChoice(PhraseBlanks.formatMultiSelection(ordered));
+  }
+
+  private void applyChoice(String value) {
+    if (!canInsert() || activeBlank == null) return;
+    Blank targetBlank = activeBlank;
+    multiPicked.clear();
+    target.select(targetBlank.start(), targetBlank.end());
+    target.replaceSelection(value);
+    target.requestFocusInWindow();
+    if (!advanceAfterEdit()) {
+      refreshChoiceStrip();
+    }
+  }
+
+  private void removeActiveBlank() {
+    if (!canInsert() || activeBlank == null) return;
+    Blank targetBlank = activeBlank;
+    multiPicked.clear();
+    String before = target.getText();
+    EditResult edited = PhraseBlanks.remove(before, targetBlank);
+    applyMinimalDiff(before, edited.text(), edited.caret());
+    target.requestFocusInWindow();
+    if (!advanceAfterEdit()) {
+      refreshChoiceStrip();
+    }
+  }
+
+  private void applyMinimalDiff(String before, String after, int caret) {
+    int prefix = 0;
+    int maxPrefix = Math.min(before.length(), after.length());
+    while (prefix < maxPrefix && before.charAt(prefix) == after.charAt(prefix)) {
+      prefix++;
+    }
+    int beforeEnd = before.length();
+    int afterEnd = after.length();
+    while (beforeEnd > prefix
+        && afterEnd > prefix
+        && before.charAt(beforeEnd - 1) == after.charAt(afterEnd - 1)) {
+      beforeEnd--;
+      afterEnd--;
+    }
+    target.select(prefix, beforeEnd);
+    target.replaceSelection(after.substring(prefix, afterEnd));
+    target.setCaretPosition(Math.max(0, Math.min(caret, target.getDocument().getLength())));
+  }
+
+  private boolean advanceAfterEdit() {
+    if (selectNextDetail(false)) {
+      refreshChoiceStrip();
+      return true;
+    }
+    // If no more blanks forward in the current snippet, see if there is another blank on the same line.
+    if (snippetStart != null && snippetEnd != null) {
+      int pos = Math.min(snippetEnd.getOffset(), target.getDocument().getLength());
+      target.setCaretPosition(pos);
+    }
+    return false;
+  }
+
+  private void navigateBlank(boolean backwards) {
+    if (!canInsert()) return;
+    if (selectNextDetail(backwards)) {
+      target.requestFocusInWindow();
+      refreshChoiceStrip();
+      return;
+    }
+    // Allow Prev/Next buttons to walk across all blanks in the document.
+    List<Blank> blanks = PhraseBlanks.findAll(target.getText());
+    if (blanks.isEmpty()) return;
+    int current = activeBlank == null ? -1 : blanks.indexOf(activeBlank);
+    int next = backwards ? current - 1 : current + 1;
+    if (next >= 0 && next < blanks.size()) {
+      Blank chosen = blanks.get(next);
+      target.select(chosen.start(), chosen.end());
+      target.requestFocusInWindow();
+      refreshChoiceStrip();
+    }
+  }
+
+  private void hideChoiceStrip() {
+    activeBlank = null;
+    multiPicked.clear();
+    if (choiceStrip.isVisible()) {
+      choiceStrip.setVisible(false);
+      choiceOptions.removeAll();
+      revalidate();
+      repaint();
+    }
+  }
+
+  /** Wrapping flow panel whose preferred height accounts for its current width. */
+  private static final class WrapPanel extends JPanel {
+    private final int hgap;
+    private final int vgap;
+
+    WrapPanel(int hgap, int vgap) {
+      super(new FlowLayout(FlowLayout.LEADING, hgap, vgap));
+      this.hgap = hgap;
+      this.vgap = vgap;
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      int width = getWidth();
+      if (width <= 0 && getParent() != null) width = getParent().getWidth();
+      if (width <= 0) width = 380;
+      Insets insets = getInsets();
+      int maxWidth = Math.max(80, width - insets.left - insets.right - hgap * 2);
+      int x = 0;
+      int y = insets.top + vgap;
+      int rowHeight = 0;
+      for (Component child : getComponents()) {
+        if (!child.isVisible()) continue;
+        Dimension d = child.getPreferredSize();
+        if (x > 0 && x + hgap + d.width > maxWidth) {
+          y += rowHeight + vgap;
+          x = 0;
+          rowHeight = 0;
+        }
+        x += (x == 0 ? 0 : hgap) + d.width;
+        rowHeight = Math.max(rowHeight, d.height);
+      }
+      y += rowHeight + vgap + insets.bottom;
+      return new Dimension(width, y);
+    }
   }
 
   private static boolean isLineStart(String text, int offset) {
@@ -674,9 +1089,21 @@ final class QuickPhraseBar extends JPanel {
   }
 
   boolean selectNextDetail(boolean backwards) {
-    if (!canInsert() || snippetStart == null || snippetEnd == null) return false;
-    Matcher matcher = DETAIL.matcher(target.getText());
-    matcher.region(snippetStart.getOffset(), snippetEnd.getOffset());
+    if (!canInsert()) return false;
+    String text = target.getText();
+    boolean insideSnippet =
+        snippetStart != null
+            && snippetEnd != null
+            && target.getSelectionStart() >= snippetStart.getOffset()
+            && target.getSelectionEnd() <= snippetEnd.getOffset();
+    int regionStart = insideSnippet ? snippetStart.getOffset() : 0;
+    int regionEnd = insideSnippet ? snippetEnd.getOffset() : text.length();
+    if (!insideSnippet && snippetStart != null && snippetEnd != null) {
+      // Outside the snippet: only jump across document blanks if the user explicitly clicked one.
+      if (activeBlank == null) return false;
+    }
+    Matcher matcher = DETAIL.matcher(text);
+    matcher.region(regionStart, regionEnd);
     int start = -1;
     int end = -1;
     while (matcher.find()) {

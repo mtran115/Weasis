@@ -138,6 +138,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
       new BackgroundCaseRecorder(
           new TrainingCaseStore(TrainingCaseStore.defaultRoot(), localArchive));
   private final Timer draftSaveTimer = new Timer(500, event -> persistCurrentDraft());
+  private final Timer previewRefreshTimer = new Timer(120, event -> refreshPreview());
   private final JLabel localSaveLabel = new JLabel(idleSaveText());
   private final JCheckBox localArchiveBox = new JCheckBox("Keep local archive");
   private final JCheckBox recordWorkflowBox = new JCheckBox("Record my workflow");
@@ -1453,6 +1454,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
 
   private void installDraftRecording() {
     draftSaveTimer.setRepeats(false);
+    previewRefreshTimer.setRepeats(false);
     spineForms.values().forEach(form -> ComposerFormState.watch(form, this::scheduleDraftSave));
     ComposerFormState.watch(shoulderForm, this::scheduleDraftSave);
     ComposerFormState.watch(kneeForm, this::scheduleDraftSave);
@@ -1544,6 +1546,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
         () -> {
           cancelKeyImagePreview();
           if (!recorderDisposed) {
+            previewRefreshTimer.stop();
             persistCurrentDraft();
             readTimer.dispose();
             recorderDisposed = true;
@@ -1866,8 +1869,12 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
       return;
     }
     currentDraft.setReportInstructions(reportInstructions.getText());
-    refreshPreview();
+    schedulePreviewRefresh();
     scheduleDraftSave();
+  }
+
+  private void schedulePreviewRefresh() {
+    previewRefreshTimer.restart();
   }
 
   private void saveSpineFindings(SpineFormPanel form) {
@@ -3059,11 +3066,15 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
   }
 
   private void refreshPreview() {
-    previewArea.setText(
+    previewRefreshTimer.stop();
+    String formatted =
         currentDraft == null
             ? "Select a DICOM study to begin."
-            : ReportTextFormatter.format(currentDraft.snapshot()));
-    previewArea.setCaretPosition(0);
+            : ReportTextFormatter.format(currentDraft.snapshot());
+    if (!formatted.equals(previewArea.getText())) {
+      previewArea.setText(formatted);
+      previewArea.setCaretPosition(0);
+    }
   }
 
   private boolean requireActiveDraft() {

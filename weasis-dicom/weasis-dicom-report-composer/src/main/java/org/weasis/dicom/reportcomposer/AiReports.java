@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
@@ -42,6 +43,10 @@ final class AiReports {
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final DateTimeFormatter HEADING_TIME =
       DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+  private static final Object INDEX_CACHE_LOCK = new Object();
+  private static Path cachedIndexPath;
+  private static FileTime cachedIndexModified;
+  private static ObjectNode cachedIndexNode;
 
   record Report(Path file, Path packet, String provider, String model, LocalDateTime time) {
     String label(LocalDate today) {
@@ -89,6 +94,11 @@ final class AiReports {
         root.resolve(INDEX),
         StandardCopyOption.REPLACE_EXISTING,
         StandardCopyOption.ATOMIC_MOVE);
+    synchronized (INDEX_CACHE_LOCK) {
+      cachedIndexPath = null;
+      cachedIndexModified = null;
+      cachedIndexNode = null;
+    }
   }
 
   /** Answers for the study, newest first. */
@@ -156,10 +166,25 @@ final class AiReports {
   }
 
   private static ObjectNode readIndex(Path root) {
-    Path index = root.resolve(INDEX);
+    Path index = root.resolve(INDEX).toAbsolutePath().normalize();
     try {
-      if (Files.isRegularFile(index) && JSON.readTree(index.toFile()) instanceof ObjectNode node) {
-        return node;
+      if (Files.isRegularFile(index)) {
+        FileTime modified = Files.getLastModifiedTime(index);
+        synchronized (INDEX_CACHE_LOCK) {
+          if (index.equals(cachedIndexPath)
+              && modified.equals(cachedIndexModified)
+              && cachedIndexNode != null) {
+            return cachedIndexNode.deepCopy();
+          }
+        }
+        if (JSON.readTree(index.toFile()) instanceof ObjectNode node) {
+          synchronized (INDEX_CACHE_LOCK) {
+            cachedIndexPath = index;
+            cachedIndexModified = modified;
+            cachedIndexNode = node;
+          }
+          return node.deepCopy();
+        }
       }
     } catch (IOException e) {
       // A damaged index starts over; packets themselves are unaffected.

@@ -82,7 +82,7 @@ final class ReadTimeStore {
       Files.createDirectories(path.getParent());
       Path temporary = Files.createTempFile(path.getParent(), ".read-times-", ".tmp");
       try {
-        MAPPER.writerWithDefaultPrettyPrinter().writeValue(temporary.toFile(), new Stored(studies));
+        MAPPER.writeValue(temporary.toFile(), new Stored(studies));
         try {
           Files.move(
               temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

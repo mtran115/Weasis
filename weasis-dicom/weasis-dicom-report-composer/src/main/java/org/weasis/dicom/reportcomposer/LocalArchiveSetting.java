@@ -29,9 +29,12 @@ final class LocalArchiveSetting implements BooleanSupplier {
   }
 
   static LocalArchiveSetting load(Path trainingRoot) {
-    return new LocalArchiveSetting(
-        GuiUtils.getUICore().getLocalPersistence(),
-        TrainingCaseStore.hasArchivedCases(trainingRoot));
+    WProperties persistence = GuiUtils.getUICore().getLocalPersistence();
+    // Skip scanning thousands of training folders when the reader's choice is already stored.
+    boolean fallback =
+        persistence.getProperty(KEY, "").isBlank()
+            && TrainingCaseStore.hasArchivedCases(trainingRoot);
+    return new LocalArchiveSetting(persistence, fallback);
   }
 
   @Override

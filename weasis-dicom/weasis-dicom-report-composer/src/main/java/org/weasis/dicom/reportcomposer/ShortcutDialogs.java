@@ -118,7 +118,8 @@ final class ShortcutDialogs {
     fields.add(pinned);
     JPanel center = new JPanel(new BorderLayout(0, 5));
     center.add(
-        new JLabel("Shortcut text · keep shorthand or use [level], [side], [size]"),
+        new JLabel(
+            "Shortcut text · [a/b] choices · [a+b] multi-select · [optional] · [size]"),
         BorderLayout.NORTH);
     center.add(new JScrollPane(text), BorderLayout.CENTER);
     JLabel feedback = new JLabel("Saving leaves the selected study text unchanged.");

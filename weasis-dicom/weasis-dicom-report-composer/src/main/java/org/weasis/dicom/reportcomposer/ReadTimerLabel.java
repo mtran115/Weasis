@@ -17,7 +17,12 @@ import java.awt.event.InputEvent;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JLabel;
 import javax.swing.SwingConstants;
 import javax.swing.Timer;
@@ -27,12 +32,24 @@ import org.weasis.core.api.gui.util.GuiUtils;
 /** A small clock of the active study's reading time and the session average. */
 final class ReadTimerLabel extends JLabel {
   private static final Duration SAVE_INTERVAL = Duration.ofSeconds(30);
+  private static final long INPUT_THROTTLE_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
 
   private final ReadTimeStore store;
   private final ReadClock clock;
   private final Runnable inputListener = this::onInput;
   private final Timer ticker = new Timer(250, event -> tick());
+  private final ExecutorService writer =
+      Executors.newSingleThreadExecutor(
+          runnable -> {
+            Thread thread = new Thread(runnable, "report-composer-read-times-save");
+            thread.setDaemon(true);
+            return thread;
+          });
+  private final AtomicReference<Map<String, ReadClock.Entry>> pendingSnapshot =
+      new AtomicReference<>();
   private Instant lastSave = Instant.now();
+  private long lastInputNanos;
+  private boolean disposed;
 
   ReadTimerLabel(ReadTimeStore store) {
     this.store = store;
@@ -67,9 +84,17 @@ final class ReadTimerLabel extends JLabel {
   }
 
   void dispose() {
+    if (disposed) return;
+    disposed = true;
     ticker.stop();
     InputActivity.removeListener(inputListener);
     save(Instant.now());
+    writer.shutdown();
+    try {
+      writer.awaitTermination(2, TimeUnit.SECONDS);
+    } catch (InterruptedException error) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   static String format(Duration duration) {
@@ -80,6 +105,9 @@ final class ReadTimerLabel extends JLabel {
   }
 
   private void onInput() {
+    long nowNanos = System.nanoTime();
+    if (nowNanos - lastInputNanos < INPUT_THROTTLE_NANOS) return;
+    lastInputNanos = nowNanos;
     clock.input(Instant.now());
   }
 
@@ -93,7 +121,19 @@ final class ReadTimerLabel extends JLabel {
 
   private void save(Instant now) {
     lastSave = now;
-    store.save(clock.snapshot(now));
+    Map<String, ReadClock.Entry> snapshot = clock.snapshot(now);
+    // Coalesce rapid study switches so only the latest snapshot hits disk off the EDT.
+    boolean shouldSchedule = pendingSnapshot.getAndSet(snapshot) == null;
+    if (shouldSchedule && !writer.isShutdown()) {
+      writer.execute(this::drainPendingSaves);
+    }
+  }
+
+  private void drainPendingSaves() {
+    Map<String, ReadClock.Entry> snapshot;
+    while ((snapshot = pendingSnapshot.getAndSet(null)) != null) {
+      store.save(snapshot);
+    }
   }
 
   private void refresh(Instant now) {

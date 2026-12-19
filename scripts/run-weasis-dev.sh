@@ -49,9 +49,11 @@ fi
 cd "$ROOT/weasis-launcher"
 
 # A quarter of RAM for the heap, as the Weasis installers allow; running out writes a heap dump to the log folder.
+# Pre-size the heap and use generational ZGC so scrolling large MRI stacks stays free of GC pauses.
 exec "$JAVA_CMD" \
-  -Xms64m \
+  -Xms512m \
   -XX:MaxRAMPercentage=25 \
+  -XX:+UseZGC \
   -XX:+HeapDumpOnOutOfMemoryError \
   "-XX:HeapDumpPath=$JAVA_USER_HOME/.weasis/log" \
   "-Duser.home=$JAVA_USER_HOME" \

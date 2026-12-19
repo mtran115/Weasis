@@ -27,8 +27,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.weasis.core.api.gui.util.AppProperties;
 import org.weasis.dicom.reportcomposer.MriFindingCatalog.ExamTemplate;
@@ -40,16 +40,14 @@ final class ShortcutLibrary implements AutoCloseable {
   private static final int MAX_SHORTCUTS = 5000;
   // Version 2 adds categories; version 1 files load with every shortcut unsorted.
   private static final int VERSION = 2;
+  private static final long DEFAULT_USE_SAVE_DELAY_MILLIS = 2000;
   private final Path path;
-  private final ExecutorService writer =
-      Executors.newSingleThreadExecutor(
-          r -> {
-            Thread thread = new Thread(r, "report-shortcuts-save");
-            thread.setDaemon(true);
-            return thread;
-          });
+  private final long useSaveDelayMillis;
+  private final ScheduledThreadPoolExecutor writer;
   private final LinkedHashMap<String, Shortcut> entries = new LinkedHashMap<>();
   private CompletableFuture<Void> pendingSave = CompletableFuture.completedFuture(null);
+  private ScheduledFuture<?> scheduledUseSave;
+  private CompletableFuture<Void> scheduledUseFuture;
   private String loadProblem;
   private final Thread shutdownHook;
   private boolean closed;
@@ -101,12 +99,27 @@ final class ShortcutLibrary implements AutoCloseable {
 
   static ShortcutLibrary openDefault() {
     return new ShortcutLibrary(
-        AppProperties.WEASIS_PATH.resolve("data/report-composer/shortcuts.json"));
+        AppProperties.WEASIS_PATH.resolve("data/report-composer/shortcuts.json"),
+        DEFAULT_USE_SAVE_DELAY_MILLIS);
   }
 
   // A null path is an isolated, memory-only library, also used by UI tests.
   ShortcutLibrary(Path path) {
+    this(path, 0);
+  }
+
+  ShortcutLibrary(Path path, long useSaveDelayMillis) {
     this.path = path == null ? null : path.toAbsolutePath().normalize();
+    this.useSaveDelayMillis = Math.max(0, useSaveDelayMillis);
+    this.writer =
+        new ScheduledThreadPoolExecutor(
+            1,
+            r -> {
+              Thread thread = new Thread(r, "report-shortcuts-save");
+              thread.setDaemon(true);
+              return thread;
+            });
+    this.writer.setRemoveOnCancelPolicy(true);
     shutdownHook =
         this.path == null ? null : new Thread(this::flushAtShutdown, "report-shortcuts-shutdown");
     if (shutdownHook != null) Runtime.getRuntime().addShutdownHook(shutdownHook);
@@ -230,7 +243,7 @@ final class ShortcutLibrary implements AutoCloseable {
     Map<String, Long> counts = new HashMap<>(entry.uses());
     counts.put(exam.name(), addCount(entry.usesFor(exam), 1));
     entries.put(id, entry.withUses(counts));
-    queueSave();
+    queueUseSave();
   }
 
   synchronized void retrySave() {
@@ -345,16 +358,64 @@ final class ShortcutLibrary implements AutoCloseable {
     return new Archive("weasis-report-shortcuts", VERSION, List.copyOf(entries.values()));
   }
 
+  private void queueUseSave() {
+    if (path == null) return;
+    if (useSaveDelayMillis <= 0) {
+      queueSave();
+      return;
+    }
+    if (scheduledUseSave != null) {
+      scheduledUseSave.cancel(false);
+    }
+    CompletableFuture<Void> future =
+        scheduledUseFuture != null && !scheduledUseFuture.isDone()
+            ? scheduledUseFuture
+            : new CompletableFuture<>();
+    scheduledUseFuture = future;
+    pendingSave = future;
+    scheduledUseSave =
+        writer.schedule(
+            () -> flushScheduledUseSave(future), useSaveDelayMillis, TimeUnit.MILLISECONDS);
+  }
+
+  private void flushScheduledUseSave(CompletableFuture<Void> future) {
+    Archive snapshot;
+    synchronized (this) {
+      if (scheduledUseFuture == future) {
+        scheduledUseSave = null;
+        scheduledUseFuture = null;
+      }
+      snapshot = archive();
+    }
+    try {
+      write(path, snapshot);
+      future.complete(null);
+    } catch (IOException error) {
+      future.completeExceptionally(new java.io.UncheckedIOException(error));
+    }
+  }
+
   private void queueSave() {
     if (path == null) return;
+    CompletableFuture<Void> supersededUse = null;
+    if (scheduledUseSave != null) {
+      scheduledUseSave.cancel(false);
+      scheduledUseSave = null;
+      supersededUse = scheduledUseFuture;
+      scheduledUseFuture = null;
+    }
     Archive snapshot = archive();
+    CompletableFuture<Void> previousUse = supersededUse;
     pendingSave =
         CompletableFuture.runAsync(
             () -> {
               try {
                 write(path, snapshot);
+                if (previousUse != null) previousUse.complete(null);
               } catch (IOException error) {
-                throw new java.io.UncheckedIOException(error);
+                RuntimeException wrapped = new java.io.UncheckedIOException(error);
+                if (previousUse != null) previousUse.completeExceptionally(wrapped);
+                throw wrapped;
               }
             },
             writer);
@@ -480,6 +541,9 @@ final class ShortcutLibrary implements AutoCloseable {
   @Override
   public synchronized void close() {
     if (closed) return;
+    if (scheduledUseSave != null) {
+      queueSave();
+    }
     closed = true;
     writer.execute(
         () -> {

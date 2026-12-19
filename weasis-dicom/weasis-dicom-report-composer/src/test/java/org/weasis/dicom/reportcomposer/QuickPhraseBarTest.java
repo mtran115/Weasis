@@ -360,6 +360,61 @@ class QuickPhraseBarTest {
         });
   }
 
+  @Test
+  void bracketChooserSupportsSingleChoiceMultiSelectOptionalAndFreeFill() throws Exception {
+    SwingUtilities.invokeAndWait(
+        () -> {
+          Fixture f = new Fixture(ExamTemplate.LUMBAR_SPINE);
+          f.bar.insert(
+              new Phrase(
+                  "Modular",
+                  "[Mild/Moderate/Severe] change at [L3-4+L4-5+L5-S1] measuring [size] cm [and posterior elements]."));
+          assertTrue(f.bar.choiceStripPanel().isVisible());
+          assertEquals("[Mild/Moderate/Severe]", f.text.getSelectedText());
+
+          // Pressing 2 picks "Moderate" and jumps straight to the multi-select blank.
+          assertTrue(f.key(KeyEvent.VK_2, 0).isConsumed());
+          assertEquals("[L3-4+L4-5+L5-S1]", f.text.getSelectedText());
+
+          // Toggle options 1 and 3, then press Enter to apply and advance to [size].
+          assertTrue(f.key(KeyEvent.VK_1, 0).isConsumed());
+          assertTrue(f.key(KeyEvent.VK_3, 0).isConsumed());
+          assertTrue(f.key(KeyEvent.VK_ENTER, 0).isConsumed());
+          assertEquals("[size]", f.text.getSelectedText());
+
+          // Free-fill [size] does NOT consume digit keys so measurements can be typed directly.
+          assertFalse(f.key(KeyEvent.VK_1, 0).isConsumed());
+          f.text.replaceSelection("1.4");
+          assertTrue(f.key(KeyEvent.VK_TAB, 0).isConsumed());
+          assertEquals("[and posterior elements]", f.text.getSelectedText());
+
+          // Clicking Remove strips the optional blank and cleans up stray space before the period.
+          JButton remove = button(f.bar.choiceStripPanel(), "×");
+          assertNotNull(remove);
+          remove.doClick(0);
+          assertEquals("Moderate change at L3-4 and L5-S1 measuring 1.4 cm.", f.text.getText());
+          assertFalse(f.bar.choiceStripPanel().isVisible());
+        });
+  }
+
+  @Test
+  void optionalBlankCanBeKeptWithEnterAndClickingChoicePillReplacesIt() throws Exception {
+    SwingUtilities.invokeAndWait(
+        () -> {
+          Fixture f = new Fixture(ExamTemplate.CERVICAL_SPINE);
+          f.bar.insert(
+              new Phrase("Fusion", "Congenital fusion of [C4-5/C5-6] [and posterior elements]."));
+          assertEquals("[C4-5/C5-6]", f.text.getSelectedText());
+          JButton pill = button(f.bar.choiceStripPanel(), "2 C5-6");
+          assertNotNull(pill);
+          pill.doClick(0);
+          assertEquals("[and posterior elements]", f.text.getSelectedText());
+          assertTrue(f.key(KeyEvent.VK_ENTER, 0).isConsumed());
+          assertEquals("Congenital fusion of C5-6 and posterior elements.", f.text.getText());
+          assertFalse(f.bar.choiceStripPanel().isVisible());
+        });
+  }
+
   private static JMenuItem menuItem(QuickPhraseBar bar, String label) {
     for (Component component : bar.createMenu().getComponents()) {
       if (component instanceof JMenuItem item && item.getText().equals(label)) return item;
