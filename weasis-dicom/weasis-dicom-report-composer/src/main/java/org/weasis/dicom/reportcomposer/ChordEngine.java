@@ -172,8 +172,11 @@ final class ChordEngine implements ChordGrammar {
     }
     String name = levelByCode.get(chord);
     if (name == null) return Outcome.REJECTED;
-    if (spondylosisLine) form.setSpondylosisAt(name, true);
-    else level = form.level(name);
+    if (spondylosisLine) {
+      form.setSpondylosisAt(name, !form.spondylosisLevels().contains(name));
+    } else {
+      level = form.level(name);
+    }
     pending = "";
     return Outcome.APPLIED;
   }
@@ -250,6 +253,20 @@ final class ChordEngine implements ChordGrammar {
     return text.toString().stripTrailing();
   }
 
+  @Override
+  public String hint() {
+    return pending.equals("d")
+        ? "1 cen · 2 broad · 3 L cen · 4 R cen · 5 L sub · 6 R sub · 7 L for · 8 R for"
+        : "";
+  }
+
+  @Override
+  public List<String> cheatSheet() {
+    return List.of(
+        "d1 cen · d2 broad · d3 L cen · d4 R cen",
+        "d5 L sub · d6 R sub · d7 L for · d8 R for");
+  }
+
   List<String> spondylosisLevels() {
     return form.spondylosisLevels();
   }
@@ -304,10 +321,19 @@ final class ChordEngine implements ChordGrammar {
     boolean cleared = token.matches("[clrn]0");
     if (token.charAt(0) == 'n') tokens.removeIf(other -> other.matches("[lr]\\d"));
     int index = slotIndex(tokens, token);
-    if (cleared && index >= 0) tokens.remove(index);
-    else if (!cleared && index >= 0) tokens.set(index, token);
-    else if (!cleared) tokens.add(token);
-    write(token, !cleared, tokens);
+    boolean toggleOff =
+        !cleared
+            && !token.matches("[clrn][1-3]")
+            && index >= 0
+            && tokens.get(index).equals(token);
+    if (cleared || toggleOff) {
+      if (index >= 0) tokens.remove(index);
+      write(token, false, tokens);
+    } else {
+      if (index >= 0) tokens.set(index, token);
+      else tokens.add(token);
+      write(token, true, tokens);
+    }
     typed.put(levelName(), tokens);
   }
 

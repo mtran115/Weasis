@@ -348,6 +348,49 @@ class ComposerNavigationShortcutsTest {
         });
   }
 
+  @Test
+  void cmdEExportsDirectlyWithoutStealingCtrlE() throws Exception {
+    SwingUtilities.invokeAndWait(
+        () -> {
+          Fixture f = new Fixture();
+          f.focus.set(f.viewer);
+
+          KeyEvent cmdE =
+              new KeyEvent(
+                  f.viewer,
+                  KeyEvent.KEY_PRESSED,
+                  0,
+                  InputEvent.META_DOWN_MASK,
+                  KeyEvent.VK_E,
+                  KeyEvent.CHAR_UNDEFINED);
+          assertTrue(f.dispatcher.dispatchKeyEvent(cmdE));
+          assertTrue(cmdE.isConsumed());
+          assertEquals(2, f.views.selectedView());
+          assertEquals(1, f.exports.get());
+          assertTrue(
+              f.dispatcher.dispatchKeyEvent(
+                  new KeyEvent(
+                      f.viewer,
+                      KeyEvent.KEY_RELEASED,
+                      0,
+                      InputEvent.META_DOWN_MASK,
+                      KeyEvent.VK_E,
+                      KeyEvent.CHAR_UNDEFINED)));
+
+          // Ctrl+E stays free for docking externalize.
+          assertFalse(
+              f.dispatcher.dispatchKeyEvent(
+                  new KeyEvent(
+                      f.viewer,
+                      KeyEvent.KEY_PRESSED,
+                      0,
+                      InputEvent.CTRL_DOWN_MASK,
+                      KeyEvent.VK_E,
+                      KeyEvent.CHAR_UNDEFINED)));
+          assertEquals(1, f.exports.get());
+        });
+  }
+
   private static class Fixture {
     final JPanel composer = new JPanel();
     final JPanel viewer = new JPanel();

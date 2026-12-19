@@ -20,10 +20,14 @@ import java.awt.RenderingHints;
 import java.awt.Window;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import javax.swing.JTextField;
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -50,18 +54,45 @@ final class ChordMode implements KeyEventDispatcher {
   private final Component composer;
   private final Supplier<ChordGrammar> grammar;
   private final Predicate<Window> viewerWindow;
+  private final Predicate<Component> formTextFocus;
+  private final Predicate<Component> chordFormTextFocus;
+  private final Consumer<Boolean> exitTextFocus;
+  private final Runnable submitForm;
   private final Set<Integer> heldKeys = new HashSet<>();
   private final ViewCanvasOverlay line = this::paintLine;
   private final Timer fade = new Timer(REJECT_MS, event -> repaintLine());
   private boolean on;
+  private boolean showCheatSheet = true;
   private boolean swallowTyped;
   private long lastKey;
   private long rejectedAt;
 
   ChordMode(Component composer, Supplier<ChordGrammar> grammar, Predicate<Window> viewerWindow) {
+    this(
+        composer,
+        grammar,
+        viewerWindow,
+        component -> false,
+        component -> false,
+        chordModeOn -> {},
+        null);
+  }
+
+  ChordMode(
+      Component composer,
+      Supplier<ChordGrammar> grammar,
+      Predicate<Window> viewerWindow,
+      Predicate<Component> formTextFocus,
+      Predicate<Component> chordFormTextFocus,
+      Consumer<Boolean> exitTextFocus,
+      Runnable submitForm) {
     this.composer = composer;
     this.grammar = grammar;
     this.viewerWindow = viewerWindow;
+    this.formTextFocus = formTextFocus;
+    this.chordFormTextFocus = chordFormTextFocus;
+    this.exitTextFocus = exitTextFocus;
+    this.submitForm = submitForm;
     fade.setRepeats(false);
   }
 
@@ -86,6 +117,10 @@ final class ChordMode implements KeyEventDispatcher {
     return on;
   }
 
+  boolean isCheatSheetVisible() {
+    return showCheatSheet;
+  }
+
   /** Puts the line on the visible viewports, as after a study or layout change. */
   void showLine() {
     for (var viewport : DicomContextReader.visibleCanvases()) {
@@ -107,27 +142,71 @@ final class ChordMode implements KeyEventDispatcher {
   }
 
   private boolean wants(KeyEvent event) {
-    return event.getID() == KeyEvent.KEY_PRESSED
-        && !event.isConsumed()
-        && reachable()
+    if (event.getID() != KeyEvent.KEY_PRESSED || event.isConsumed()) return false;
+    Component focus = focusOwner();
+    if (wantsTextExit(event, focus)) return true;
+    if (on && wantsSubmit(event, focus)) return true;
+    return reachable(focus)
         && (event.getKeyCode() == TOGGLE_KEY && event.getModifiersEx() == InputEvent.SHIFT_DOWN_MASK
             || on && engineKey(event));
   }
 
-  /** A spine form is up, nothing is being typed into, and the composer or viewer is in front. */
-  private boolean reachable() {
-    ChordGrammar chords = grammar.get();
-    KeyboardFocusManager focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
-    Window active = focus.getActiveWindow();
-    return chords != null
-        && chords.enabled()
-        && !(focus.getFocusOwner() instanceof JTextComponent)
-        && active != null
+  Window activeWindow() {
+    return KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
+  }
+
+  Component focusOwner() {
+    return KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+  }
+
+  private boolean activeWindowMatches() {
+    Window active = activeWindow();
+    return active != null
         && (active == SwingUtilities.getWindowAncestor(composer) || viewerWindow.test(active))
         && MenuSelectionManager.defaultManager().getSelectedPath().length == 0;
   }
 
+  private boolean activeGrammar() {
+    ChordGrammar chords = grammar.get();
+    return chords != null && chords.enabled() && activeWindowMatches();
+  }
+
+  /** A structured form is up, nothing is being typed into, and the composer or viewer is in front. */
+  private boolean reachable(Component focus) {
+    return activeGrammar() && !(focus instanceof JTextComponent);
+  }
+
+  private boolean wantsTextExit(KeyEvent event, Component focus) {
+    if (!(focus instanceof JTextComponent) || event.getModifiersEx() != 0 || !activeWindowMatches()) {
+      return false;
+    }
+    int key = event.getKeyCode();
+    boolean exitKey =
+        key == KeyEvent.VK_ESCAPE || (key == KeyEvent.VK_ENTER && focus instanceof JTextField);
+    if (!exitKey) return false;
+    if (on) return activeGrammar() && formTextFocus.test(focus);
+    return chordFormTextFocus.test(focus);
+  }
+
+  private boolean wantsSubmit(KeyEvent event, Component focus) {
+    if (submitForm == null || !isSubmitKey(event) || !activeGrammar()) return false;
+    return !(focus instanceof JTextComponent) || formTextFocus.test(focus);
+  }
+
+  private static boolean isSubmitKey(KeyEvent event) {
+    if (event.getKeyCode() != KeyEvent.VK_ENTER) return false;
+    int modifiers = event.getModifiersEx();
+    return modifiers == InputEvent.META_DOWN_MASK || modifiers == InputEvent.CTRL_DOWN_MASK;
+  }
+
+  private static boolean isCheatSheetToggle(KeyEvent event) {
+    if (event.getKeyCode() != KeyEvent.VK_SLASH) return false;
+    int modifiers = event.getModifiersEx();
+    return modifiers == 0 || modifiers == InputEvent.SHIFT_DOWN_MASK;
+  }
+
   private boolean engineKey(KeyEvent event) {
+    if (isCheatSheetToggle(event)) return true;
     if (event.getModifiersEx() != 0) return false;
     int key = event.getKeyCode();
     return key == KeyEvent.VK_BACK_SPACE
@@ -151,14 +230,48 @@ final class ChordMode implements KeyEventDispatcher {
       return consume(event);
     }
     if (!wants(event)) return false;
-    if (heldKeys.add(event.getKeyCode())) handle(event.getKeyCode());
+    if (heldKeys.add(event.getKeyCode())) handle(event);
     swallowTyped = true;
     return consume(event);
   }
 
-  private void handle(int key) {
+  private void handle(KeyEvent event) {
+    int key = event.getKeyCode();
+    Component focus = focusOwner();
+    if (wantsTextExit(event, focus)) {
+      exitTextFocus.accept(on);
+      if (on) {
+        lastKey = System.currentTimeMillis();
+        rejectedAt = 0;
+        fade.setInitialDelay(ACTIVE_MS);
+        fade.restart();
+        showLine();
+      }
+      return;
+    }
+    if (on && wantsSubmit(event, focus)) {
+      ChordGrammar engine = grammar.get();
+      if (engine != null && engine.wantsEnter()) engine.enter();
+      submitForm.run();
+      if (focus instanceof JTextComponent) exitTextFocus.accept(true);
+      lastKey = System.currentTimeMillis();
+      rejectedAt = 0;
+      fade.setInitialDelay(ACTIVE_MS);
+      fade.restart();
+      showLine();
+      return;
+    }
     if (key == TOGGLE_KEY) {
       setOn(!on);
+      return;
+    }
+    if (isCheatSheetToggle(event)) {
+      showCheatSheet = !showCheatSheet;
+      lastKey = System.currentTimeMillis();
+      rejectedAt = 0;
+      fade.setInitialDelay(ACTIVE_MS);
+      fade.restart();
+      showLine();
       return;
     }
     ChordGrammar engine = grammar.get();
@@ -192,19 +305,125 @@ final class ChordMode implements KeyEventDispatcher {
     boolean rejected = now - rejectedAt < REJECT_MS;
     boolean idle = engine.pending().isEmpty() && now - lastKey >= ACTIVE_MS;
     String text = engine.lineText();
+    String hint = engine.hint();
 
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
     g.setRenderingHint(
         RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-    g.setFont(canvas.getFont().deriveFont(Font.BOLD, 15f));
+
+    Font base = canvas.getFont();
+    Font pillFont = base.deriveFont(Font.BOLD, 11.5f);
+    Font hintFont = base.deriveFont(Font.PLAIN, 10f);
+    int maxHintWidth = Math.max(120, canvas.getWidth() - 28);
+
+    g.setFont(hintFont);
+    FontMetrics hintMetrics = g.getFontMetrics();
+    List<String> hintLines = hint.isEmpty() ? List.of() : wrapHint(hint, hintMetrics, maxHintWidth);
+    int hintPadY = 2;
+    int hintGap = hintLines.isEmpty() ? 0 : 3;
+    int hintHeight =
+        hintLines.isEmpty() ? 0 : hintLines.size() * (hintMetrics.getHeight() + 1) + hintPadY * 2;
+
+    g.setFont(pillFont);
+    FontMetrics pillMetrics = g.getFontMetrics();
+    int pillPadX = 10;
+    int pillPadY = 3;
+    int pillWidth = pillMetrics.stringWidth(text) + pillPadX * 2;
+    int pillHeight = pillMetrics.getHeight() + pillPadY * 2;
+    int bottomMargin = 14;
+    int totalBottomHeight = pillHeight + hintGap + hintHeight;
+    int pillX = (canvas.getWidth() - pillWidth) / 2;
+    int pillY = canvas.getHeight() - totalBottomHeight - bottomMargin;
+
+    g.setColor(rejected ? new Color(170, 30, 30, 215) : new Color(0, 0, 0, idle ? 78 : 175));
+    g.fillRoundRect(pillX, pillY, pillWidth, pillHeight, pillHeight, pillHeight);
+    g.setColor(new Color(255, 255, 255, idle ? 125 : 242));
+    g.drawString(text, pillX + pillPadX, pillY + pillPadY + pillMetrics.getAscent());
+
+    if (!hintLines.isEmpty()) {
+      g.setFont(hintFont);
+      int hintPadX = 8;
+      int widestHint = 0;
+      for (String lineText : hintLines) {
+        widestHint = Math.max(widestHint, hintMetrics.stringWidth(lineText));
+      }
+      int hintBoxWidth = widestHint + hintPadX * 2;
+      int hintX = (canvas.getWidth() - hintBoxWidth) / 2;
+      int hintY = pillY + pillHeight + hintGap;
+      g.setColor(new Color(0, 0, 0, idle ? 52 : 140));
+      g.fillRoundRect(hintX, hintY, hintBoxWidth, hintHeight, 10, 10);
+      g.setColor(new Color(218, 232, 248, idle ? 110 : 225));
+      int lineStep = hintMetrics.getHeight() + 1;
+      int drawY = hintY + hintPadY + hintMetrics.getAscent();
+      for (String lineText : hintLines) {
+        int lineX = hintX + (hintBoxWidth - hintMetrics.stringWidth(lineText)) / 2;
+        g.drawString(lineText, lineX, drawY);
+        drawY += lineStep;
+      }
+    }
+
+    if (showCheatSheet && canvas.getWidth() >= 220) {
+      paintCheatSheet(g, base, engine.cheatSheet(), canvas.getWidth(), pillY, idle);
+    }
+  }
+
+  private static void paintCheatSheet(
+      Graphics2D g, Font base, List<String> rawLines, int canvasWidth, int pillTop, boolean idle) {
+    if (rawLines.isEmpty()) return;
+    Font sheetFont = base.deriveFont(Font.PLAIN, 9.5f);
+    g.setFont(sheetFont);
     FontMetrics metrics = g.getFontMetrics();
-    int width = metrics.stringWidth(text) + 24;
-    int height = metrics.getHeight() + 8;
-    int x = (canvas.getWidth() - width) / 2;
-    int y = canvas.getHeight() - height - 36;
-    g.setColor(rejected ? new Color(170, 30, 30, 230) : new Color(0, 0, 0, idle ? 90 : 200));
-    g.fillRoundRect(x, y, width, height, height, height);
-    g.setColor(new Color(255, 255, 255, idle ? 110 : 255));
-    g.drawString(text, x + 12, y + 4 + metrics.getAscent());
+    int maxTextWidth = Math.max(140, Math.min(canvasWidth - 28, 340));
+    List<String> lines = new ArrayList<>();
+    for (String line : rawLines) {
+      lines.addAll(wrapHint(line, metrics, maxTextWidth));
+    }
+    int widest = 0;
+    for (String line : lines) {
+      widest = Math.max(widest, metrics.stringWidth(line));
+    }
+    int padX = 7;
+    int padY = 4;
+    int lineStep = metrics.getHeight() + 1;
+    int boxW = widest + padX * 2;
+    int boxH = lines.size() * lineStep + padY * 2;
+    int x = 10;
+    int y = 74;
+    if (y + boxH > pillTop - 8) {
+      y = Math.max(10, pillTop - boxH - 8);
+    }
+    if (y + boxH > pillTop - 4) return;
+
+    g.setColor(new Color(0, 0, 0, idle ? 48 : 92));
+    g.fillRoundRect(x, y, boxW, boxH, 8, 8);
+    g.setColor(new Color(255, 255, 255, idle ? 22 : 42));
+    g.drawRoundRect(x, y, boxW, boxH, 8, 8);
+    g.setColor(new Color(235, 240, 248, idle ? 105 : 178));
+    int drawY = y + padY + metrics.getAscent();
+    for (String line : lines) {
+      g.drawString(line, x + padX, drawY);
+      drawY += lineStep;
+    }
+  }
+
+  private static List<String> wrapHint(String text, FontMetrics metrics, int maxWidth) {
+    if (metrics.stringWidth(text) <= maxWidth) return List.of(text);
+    String[] parts = text.split(" · ");
+    if (parts.length <= 1) return List.of(text);
+    List<String> lines = new ArrayList<>();
+    StringBuilder current = new StringBuilder();
+    for (String part : parts) {
+      String candidate = current.isEmpty() ? part : current + " · " + part;
+      if (!current.isEmpty() && metrics.stringWidth(candidate) > maxWidth) {
+        lines.add(current.toString());
+        current.setLength(0);
+        current.append(part);
+      } else {
+        current.setLength(0);
+        current.append(candidate);
+      }
+    }
+    if (!current.isEmpty()) lines.add(current.toString());
+    return lines;
   }
 }

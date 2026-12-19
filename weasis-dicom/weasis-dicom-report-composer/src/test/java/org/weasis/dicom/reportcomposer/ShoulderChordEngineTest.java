@@ -52,16 +52,22 @@ class ShoulderChordEngineTest {
   }
 
   @Test
-  void tokensSetAndNeverToggle() {
-    type("5ffd3d4");
+  void booleanTokensToggleOffOnRepeatWhileDegreesUseD0() {
+    type("5fd3d4");
     var infraspinatus = form.target("Infraspinatus");
     assertEquals(List.of(CuffTearType.FULL_THICKNESS), infraspinatus.tearSelection().types());
     assertEquals(Degree.MINIMAL, infraspinatus.currentDegree());
     assertEquals(List.of("f", "d4"), engine.tokens());
 
+    type("d4");
+    assertEquals(Degree.MINIMAL, infraspinatus.currentDegree());
+    type("f");
+    assertTrue(infraspinatus.tearSelection().types().isEmpty());
+    assertEquals(List.of("d4"), engine.tokens());
+
     type("d0");
     assertEquals(Degree.NONE, infraspinatus.currentDegree());
-    assertEquals(List.of("f"), engine.tokens());
+    assertEquals(List.of(), engine.tokens());
   }
 
   @Test
@@ -136,5 +142,17 @@ class ShoulderChordEngineTest {
     assertTrue(form.selection().insertionalCysts().isEmpty());
     type("2");
     assertEquals(Outcome.REJECTED, type("c"));
+  }
+
+  @Test
+  void contextHintsAndCheatSheetTrackStructureAndDegreePrefix() {
+    type("4");
+    assertTrue(engine.hint().contains("a art") && engine.hint().contains("f full"));
+    type("d");
+    assertTrue(engine.hint().contains("1 mild") && engine.hint().contains("4 min"));
+    engine.escape();
+    type("8");
+    assertTrue(engine.hint().contains("a ant") && engine.hint().contains("c cyst"));
+    assertFalse(engine.cheatSheet().isEmpty());
   }
 }

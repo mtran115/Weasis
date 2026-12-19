@@ -121,8 +121,11 @@ final class ComposerNavigationShortcuts implements KeyEventDispatcher {
       if (command == Command.FOCUS_PREVIEW) continue;
       String tooltip = tooltip(command);
       if (command == Command.PREVIEW) tooltip += " | " + tooltip(Command.FOCUS_PREVIEW);
-      if (command == Command.EXPORT) exportButton.setToolTipText(tooltip);
-      else views.setToolTip(command.tabIndex, tooltip);
+      if (command == Command.EXPORT) {
+        exportButton.setToolTipText(tooltip + " | ⌘E");
+      } else {
+        views.setToolTip(command.tabIndex, tooltip);
+      }
     }
   }
 
@@ -139,13 +142,25 @@ final class ComposerNavigationShortcuts implements KeyEventDispatcher {
 
   boolean activeContext(Component focus, Command command) {
     Window active = KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
+    if (active == null
+        || !composer.isEnabled()
+        || !views.component().isEnabled()
+        || MenuSelectionManager.defaultManager().getSelectedPath().length != 0) {
+      return false;
+    }
+    if (command == Command.EXPORT) {
+      if (!composer.isDisplayable()) return false;
+      if (focus != null && acceptsFocus(focus) && active == SwingUtilities.getWindowAncestor(focus)) {
+        return true;
+      }
+      Window composerWindow = SwingUtilities.getWindowAncestor(composer);
+      return active == composerWindow
+          || (viewerWindow.test(active)
+              && (focus == null || active == SwingUtilities.getWindowAncestor(focus)));
+    }
     return (composer.isShowing() || (command == Command.FOCUS_PREVIEW && composer.isDisplayable()))
-        && composer.isEnabled()
-        && views.component().isEnabled()
         && acceptsFocus(focus)
-        && active != null
-        && active == SwingUtilities.getWindowAncestor(focus)
-        && MenuSelectionManager.defaultManager().getSelectedPath().length == 0;
+        && active == SwingUtilities.getWindowAncestor(focus);
   }
 
   boolean activePhraseSearchContext(Component focus) {
@@ -170,6 +185,11 @@ final class ComposerNavigationShortcuts implements KeyEventDispatcher {
     if (event.getKeyCode() != KeyEvent.VK_K) return false;
     int modifiers = event.getModifiersEx();
     return modifiers == InputEvent.META_DOWN_MASK || modifiers == InputEvent.CTRL_DOWN_MASK;
+  }
+
+  private static boolean isQuickExportShortcut(KeyEvent event) {
+    return event.getKeyCode() == KeyEvent.VK_E
+        && event.getModifiersEx() == InputEvent.META_DOWN_MASK;
   }
 
   Component focusOwner() {
@@ -208,6 +228,18 @@ final class ComposerNavigationShortcuts implements KeyEventDispatcher {
         beforeNavigation.run();
         views.show(ComposerViewLayout.COMPOSE);
         focusPhraseSearch.run();
+      }
+      return true;
+    }
+    if (isQuickExportShortcut(event)) {
+      if (!activeContext(focus, Command.EXPORT)) return false;
+      heldKeys.add(event.getKeyCode());
+      swallowTyped = true;
+      consume(event);
+      if (views.isEnabledAt(Command.EXPORT.tabIndex) && exportButton.isEnabled()) {
+        beforeNavigation.run();
+        views.show(Command.EXPORT.tabIndex);
+        exportButton.doClick(0);
       }
       return true;
     }

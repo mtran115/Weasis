@@ -9,6 +9,8 @@
  */
 package org.weasis.dicom.reportcomposer;
 
+import java.util.List;
+
 /** A form's typed chords: fixed-length tokens that apply as soon as they are complete. */
 interface ChordGrammar {
   enum Outcome {
@@ -39,6 +41,16 @@ interface ChordGrammar {
 
   /** What the viewport shows: the current target, its tokens, and their plain reading. */
   String lineText();
+
+  /** Short context hint for the current prefix or target, shown beneath the chord pill. */
+  default String hint() {
+    return "";
+  }
+
+  /** Compact cheat-sheet lines for the translucent viewport overlay. */
+  default List<String> cheatSheet() {
+    return List.of();
+  }
 
   /** Forgets the current target and typing order, as for a new study. */
   void reset();

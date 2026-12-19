@@ -10,6 +10,7 @@
 package org.weasis.dicom.reportcomposer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -98,14 +99,20 @@ class KneeChordEngineTest {
   }
 
   @Test
-  void condyleFrictionIsSetByItsDigitAlone() {
-    assertEquals(Outcome.APPLIED, type("88"));
+  void condyleFrictionAndBooleanTogglesTurnOffOnRepeat() {
+    assertEquals(Outcome.APPLIED, type("8"));
     assertEquals(List.of("Lateral femoral condyle friction."), findings());
     assertEquals("Lateral femoral condyle friction  +   ·   set", engine.lineText());
     assertEquals(Outcome.REJECTED, type("p"));
 
-    assertTrue(engine.backspace());
+    assertEquals(Outcome.APPLIED, type("8"));
     assertEquals(List.of(), findings());
+
+    assertEquals(Outcome.APPLIED, type("1tpb"));
+    assertEquals(List.of("t", "p", "b"), engine.tokens());
+    assertEquals(Outcome.APPLIED, type("p"));
+    assertEquals(List.of("t", "b"), engine.tokens());
+    assertEquals(List.of("Tear of the body of the medial meniscus."), findings());
   }
 
   @Test
@@ -122,5 +129,14 @@ class KneeChordEngineTest {
     assertTrue(engine.backspace());
     assertEquals(List.of(), findings());
     assertEquals(false, engine.backspace());
+  }
+
+  @Test
+  void contextHintsAndCheatSheetListActiveKeysAndDegrees() {
+    type("1");
+    assertTrue(engine.hint().contains("t tear") && engine.hint().contains("p post"));
+    type("5d");
+    assertTrue(engine.hint().contains("1 small") && engine.hint().contains("0 clr"));
+    assertFalse(engine.cheatSheet().isEmpty());
   }
 }

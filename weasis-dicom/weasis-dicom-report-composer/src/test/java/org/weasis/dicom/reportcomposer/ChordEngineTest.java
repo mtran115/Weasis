@@ -68,22 +68,39 @@ class ChordEngineTest {
   }
 
   @Test
-  void tokensSetAndNeverToggle() {
-    type("45bb");
-    assertTrue(level("L4-5").bulge());
-    assertEquals(List.of("b"), engine.tokens());
+  void booleanTokensToggleOffOnRepeatWhileSeveritiesUseZeroToClear() {
+    type("45bfc2b");
+    assertFalse(level("L4-5").bulge());
+    assertEquals(Laterality.BILATERAL, level("L4-5").facetArthrosis());
+    assertEquals(Severity.MODERATE, level("L4-5").spinalCanalSeverity());
+    assertEquals(List.of("f", "c2"), engine.tokens());
+
+    type("lf");
+    assertEquals(Laterality.LEFT, level("L4-5").facetArthrosis());
+    type("lf");
+    assertEquals(Laterality.NONE, level("L4-5").facetArthrosis());
 
     type("c2c3");
     assertEquals(Severity.SEVERE, level("L4-5").spinalCanalSeverity());
-    assertEquals(List.of("b", "c3"), engine.tokens());
+    assertEquals(List.of("c3"), engine.tokens());
+    type("c3");
+    assertEquals(Severity.SEVERE, level("L4-5").spinalCanalSeverity());
     type("c0");
     assertEquals(Severity.NONE, level("L4-5").spinalCanalSeverity());
-    assertEquals(List.of("b"), engine.tokens());
+    assertEquals(List.of(), engine.tokens());
 
     type("pe");
     assertTrue(level("L4-5").extrusion());
     assertFalse(level("L4-5").protrusion());
-    assertEquals(List.of("b", "e"), engine.tokens());
+    assertEquals(List.of("e"), engine.tokens());
+    type("e");
+    assertFalse(level("L4-5").extrusion());
+    assertEquals(List.of(), engine.tokens());
+
+    type("ss");
+    assertTrue(form.straightening());
+    type("ss");
+    assertFalse(form.straightening());
   }
 
   @Test
@@ -262,5 +279,19 @@ class ChordEngineTest {
     String thoracic = ChordEngine.reference(SpineRegion.THORACIC);
     assertTrue(thoracic.contains("01 T1-2"));
     assertFalse(thoracic.contains("ss "));
+  }
+
+  @Test
+  void spineHintAndCheatSheetStayMinimalForDiscLocationsOnly() {
+    type("45p");
+    assertEquals("", engine.hint());
+    type("d");
+    assertTrue(engine.hint().contains("1 cen") && engine.hint().contains("8 R for"));
+    engine.escape();
+    type("c");
+    assertEquals("", engine.hint());
+    assertEquals(2, engine.cheatSheet().size());
+    assertTrue(engine.cheatSheet().getFirst().contains("d1 cen"));
+    assertTrue(engine.cheatSheet().getLast().contains("d8 R for"));
   }
 }

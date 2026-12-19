@@ -37,7 +37,7 @@ class HipChordEngineTest {
     assertEquals("chord · type a side, r or l", engine.lineText());
     assertEquals(Outcome.REJECTED, type("1"));
     assertEquals(Outcome.APPLIED, type("r"));
-    assertEquals("chord · type a structure, 1 to 7", engine.lineText());
+    assertEquals("Right · chord · type a structure, 1 to 7", engine.lineText());
     type("1d4");
     type("3p");
     type("l1d1");

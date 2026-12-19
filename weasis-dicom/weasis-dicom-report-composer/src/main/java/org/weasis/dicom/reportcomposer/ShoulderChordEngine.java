@@ -191,6 +191,50 @@ final class ShoulderChordEngine implements ChordGrammar {
     return text.toString().stripTrailing();
   }
 
+  @Override
+  public String hint() {
+    if (pending.equals("d")) return "1 mild · 2 mod · 3 sev · 4 min · 0 clr";
+    if (target == null) return "";
+    List<String> items = new ArrayList<>();
+    if (target.hasDegree()) {
+      items.add("d1-4 " + (target.hasTear() ? "tend" : "deg") + " (0 clr)");
+    }
+    if (target.hasTear()) {
+      addHint(items, 'a', "art");
+      addHint(items, 'b', "burs");
+      addHint(items, 'i', "int");
+      addHint(items, 'f', "full");
+      addHint(items, 'h', "hg");
+      addHint(items, 'p', "foot");
+      addHint(items, 'g', "bg");
+      addHint(items, 'c', "cyst");
+      if (target.textField().isEnabled()) items.add("t txt");
+    } else if (target.isLabrum()) {
+      addHint(items, 'a', "ant");
+      addHint(items, 's', "sup");
+      addHint(items, 'p', "post");
+      addHint(items, 'i', "inf");
+      addHint(items, 'c', "cyst");
+    }
+    return String.join(" · ", items);
+  }
+
+  private void addHint(List<String> items, char key, String label) {
+    JToggleButton button = button(String.valueOf(key));
+    if (button != null && button.isEnabled()) items.add(key + " " + label);
+  }
+
+  @Override
+  public List<String> cheatSheet() {
+    return List.of(
+        "1 Subcor · 2 SASD · 3 ACJ · 9 Biceps · 0 Txt",
+        "4 Supra · 5 Infra · 6 Subscap · 7 Teres · 8 Labrum",
+        "Deg: d1 mild · d2 mod · d3 sev · d4 min · d0 clr",
+        "Tend: a art · b burs · i int · f full · h hg · p foot · g bg · c cyst · t txt",
+        "Labrum: a ant · s sup · p post · i inf · c cyst",
+        "~ off · / sheet · ⌘↵ submit · Esc back");
+  }
+
   private void set(String token) {
     List<String> tokens = tokens();
     if (token.charAt(0) == 'd') {
@@ -199,8 +243,10 @@ final class ShoulderChordEngine implements ChordGrammar {
       if (!token.equals("d0")) tokens.add(token);
     } else {
       JToggleButton button = button(token);
-      if (!button.isSelected()) button.doClick(0);
-      if (!tokens.contains(token)) tokens.add(token);
+      boolean turningOff = button.isSelected();
+      button.doClick(0);
+      if (turningOff) tokens.remove(token);
+      else if (!tokens.contains(token)) tokens.add(token);
     }
     typed.put(target, tokens);
   }

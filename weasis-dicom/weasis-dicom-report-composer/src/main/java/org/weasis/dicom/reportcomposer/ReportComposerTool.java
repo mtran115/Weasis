@@ -169,6 +169,10 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
       wristFindingTracker =
           new StructuredFindingDraftTracker<>(
               selection -> ExamTemplate.WRIST, WristFindingBuilder::generateKeyed);
+  private final StructuredFindingDraftTracker<ExamTemplate, HandFindingBuilder.Selection>
+      handFindingTracker =
+          new StructuredFindingDraftTracker<>(
+              selection -> ExamTemplate.HAND, HandFindingBuilder::generateKeyed);
   private final StructuredFindingDraftTracker<ExamTemplate, AnkleFindingBuilder.Selection>
       ankleFindingTracker =
           new StructuredFindingDraftTracker<>(
@@ -206,6 +210,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
   private final KneeFormPanel kneeForm = new KneeFormPanel();
   private final BrainFormPanel brainForm = new BrainFormPanel();
   private final WristFormPanel wristForm = new WristFormPanel();
+  private final HandFormPanel handForm = new HandFormPanel();
   private final AnkleFormPanel ankleForm = new AnkleFormPanel();
   private final HipFormPanel hipForm = new HipFormPanel();
   private final JTextArea reportInstructions = textArea(4);
@@ -276,8 +281,10 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
   private long studyLoadGeneration;
   private long saveGeneration;
   private long draftChangeGeneration;
+  private static final String EXPORT_TOAST_OVERLAY = "export-toast";
   private PendingCapture pendingCapture;
   private Timer keyImagePreviewTimer;
+  private Timer exportToastTimer;
 
   public ReportComposerTool() {
     super(BUTTON_NAME, POSITION.EAST, ExtendedMode.NORMALIZED, Insertable.Type.TOOL_EXT, 145);
@@ -600,7 +607,15 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     markingMode =
         new AiMarkingMode(
             this, navigationShortcuts::acceptsFocus, aiMarks, this::updateMarkingControls);
-    chordMode = new ChordMode(this, this::visibleChordGrammar, this::isViewerWindow);
+    chordMode =
+        new ChordMode(
+            this,
+            this::visibleChordGrammar,
+            this::isViewerWindow,
+            this::isStructuredFormTextFocus,
+            this::isChordFormTextFocus,
+            this::exitStructuredFormTextFocus,
+            this::submitVisibleStructuredForm);
     views.addVisibilityListener(
         () -> {
           cancelKeyImagePreview();
@@ -909,6 +924,10 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     wristForm.addSubmitListener(event -> saveWristFindings());
     wristForm.addOtherFindingListener(event -> showOtherStructuredFinding());
     content.add(fillWidth(wristForm));
+    handForm.setVisible(false);
+    handForm.addSubmitListener(event -> saveHandFindings());
+    handForm.addOtherFindingListener(event -> showOtherStructuredFinding());
+    content.add(fillWidth(handForm));
     ankleForm.setVisible(false);
     ankleForm.addSubmitListener(event -> saveAnkleFindings());
     ankleForm.addOtherFindingListener(event -> showOtherStructuredFinding());
@@ -1127,6 +1146,68 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     return chordReferenceScroll;
   }
 
+  private Component visibleStructuredForm() {
+    if (shoulderForm.isVisible()) return shoulderForm;
+    if (kneeForm.isVisible()) return kneeForm;
+    if (brainForm.isVisible()) return brainForm;
+    if (wristForm.isVisible()) return wristForm;
+    if (handForm.isVisible()) return handForm;
+    if (ankleForm.isVisible()) return ankleForm;
+    if (hipForm.isVisible()) return hipForm;
+    return spineForms.values().stream().filter(Component::isVisible).findFirst().orElse(null);
+  }
+
+  private boolean isStructuredFormTextFocus(Component focus) {
+    Component form = visibleStructuredForm();
+    return form != null && focus != null && SwingUtilities.isDescendingFrom(focus, form);
+  }
+
+  private boolean isChordFormTextFocus(Component focus) {
+    Component form = visibleStructuredForm();
+    return form != null
+        && form != shoulderForm
+        && !(form instanceof SpineFormPanel)
+        && focus != null
+        && SwingUtilities.isDescendingFrom(focus, form);
+  }
+
+  private void exitStructuredFormTextFocus(boolean returnToViewer) {
+    if (returnToViewer && lastActiveCanvas != null && lastActiveCanvas.isShowing()) {
+      ComposerWindowSupport.activateWindow(
+          SwingUtilities.getWindowAncestor(lastActiveCanvas), lastActiveCanvas);
+      return;
+    }
+    Component form = visibleStructuredForm();
+    if (form != null) {
+      form.requestFocusInWindow();
+    } else {
+      requestFocusInWindow();
+    }
+  }
+
+  private void submitVisibleStructuredForm() {
+    if (shoulderForm.isVisible()) {
+      shoulderForm.submitFromKeyboard();
+    } else if (kneeForm.isVisible()) {
+      saveKneeFindings();
+    } else if (brainForm.isVisible()) {
+      saveBrainFindings();
+    } else if (wristForm.isVisible()) {
+      saveWristFindings();
+    } else if (handForm.isVisible()) {
+      saveHandFindings();
+    } else if (ankleForm.isVisible()) {
+      saveAnkleFindings();
+    } else if (hipForm.isVisible()) {
+      saveHipFindings();
+    } else {
+      spineForms.values().stream()
+          .filter(Component::isVisible)
+          .findFirst()
+          .ifPresent(SpineFormPanel::submitFromKeyboard);
+    }
+  }
+
   /** The chords of the structured form on screen, if it has any. */
   private ChordGrammar visibleChordGrammar() {
     if (shoulderForm.isVisible()) {
@@ -1144,6 +1225,9 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     }
     if (wristForm.isVisible()) {
       return chordGrammars.computeIfAbsent(wristForm, form -> new FormChordEngine(wristForm));
+    }
+    if (handForm.isVisible()) {
+      return chordGrammars.computeIfAbsent(handForm, form -> new FormChordEngine(handForm));
     }
     return spineForms.values().stream()
         .filter(Component::isVisible)
@@ -1177,6 +1261,8 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
       updateChordReference("Hip", HipFormPanel.CHORD_REFERENCE);
     } else if (wristForm.isVisible()) {
       updateChordReference("Wrist", WristFormPanel.CHORD_REFERENCE);
+    } else if (handForm.isVisible()) {
+      updateChordReference("Hand", HandFormPanel.CHORD_REFERENCE);
     } else if (region.isPresent()) {
       updateChordReference(region.get().formLabel(), ChordEngine.reference(region.get()));
     } else {
@@ -1352,6 +1438,10 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
         selectedExamTemplate() == ExamTemplate.WRIST
             && structuredFormMode
             && editingFindingId == null;
+    boolean showStructuredHand =
+        selectedExamTemplate() == ExamTemplate.HAND
+            && structuredFormMode
+            && editingFindingId == null;
     boolean showStructuredHip =
         selectedExamTemplate() == ExamTemplate.HIP
             && structuredFormMode
@@ -1387,6 +1477,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     refreshJumpBar();
     brainForm.setVisible(showStructuredBrain);
     wristForm.setVisible(showStructuredWrist);
+    handForm.setVisible(showStructuredHand);
     ankleForm.setVisible(showStructuredAnkle);
     hipForm.setVisible(showStructuredHip);
     refreshChordReference();
@@ -1400,6 +1491,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
             && !showStructuredKnee
             && !showStructuredBrain
             && !showStructuredWrist
+            && !showStructuredHand
             && !showStructuredAnkle
             && !showStructuredHip
             && editingFindingId == null);
@@ -1413,6 +1505,8 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
       backToStructuredFormButton.setText("Brain Form");
     } else if (selectedExamTemplate() == ExamTemplate.WRIST) {
       backToStructuredFormButton.setText("Wrist Form");
+    } else if (selectedExamTemplate() == ExamTemplate.HAND) {
+      backToStructuredFormButton.setText("Hand Form");
     } else if (selectedExamTemplate() == ExamTemplate.ANKLE) {
       backToStructuredFormButton.setText("Ankle Form");
     } else if (selectedExamTemplate() == ExamTemplate.HIP) {
@@ -1435,6 +1529,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
         || exam == ExamTemplate.KNEE
         || exam == ExamTemplate.BRAIN
         || exam == ExamTemplate.WRIST
+        || exam == ExamTemplate.HAND
         || exam == ExamTemplate.ANKLE
         || exam == ExamTemplate.HIP
         || SpineRegion.fromExam(exam).isPresent();
@@ -1484,6 +1579,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     ComposerFormState.watch(kneeForm, this::scheduleDraftSave);
     ComposerFormState.watch(brainForm, this::scheduleDraftSave);
     ComposerFormState.watch(wristForm, this::scheduleDraftSave);
+    ComposerFormState.watch(handForm, this::scheduleDraftSave);
     ComposerFormState.watch(ankleForm, this::scheduleDraftSave);
     ComposerFormState.watch(hipForm, this::scheduleDraftSave);
     Runnable genericChanged =
@@ -1590,6 +1686,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     forms.set("KNEE", ComposerFormState.capture(kneeForm));
     forms.set("BRAIN", ComposerFormState.capture(brainForm));
     forms.set("WRIST", ComposerFormState.capture(wristForm));
+    forms.set("HAND", ComposerFormState.capture(handForm));
     forms.set("ANKLE", ComposerFormState.capture(ankleForm));
     forms.set("HIP", ComposerFormState.capture(hipForm));
     ObjectNode trackers = state.putObject("trackers");
@@ -1598,6 +1695,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     trackers.set("knee", kneeFindingTracker.captureState(currentDraft));
     trackers.set("brain", brainFindingTracker.captureState(currentDraft));
     trackers.set("wrist", wristFindingTracker.captureState(currentDraft));
+    trackers.set("hand", handFindingTracker.captureState(currentDraft));
     trackers.set("ankle", ankleFindingTracker.captureState(currentDraft));
     trackers.set("hip", hipFindingTracker.captureState(currentDraft));
     state.put("findingText", findingText.getText());
@@ -1618,6 +1716,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     ComposerFormState.restore(kneeForm, forms.path("KNEE"));
     ComposerFormState.restore(brainForm, forms.path("BRAIN"));
     ComposerFormState.restore(wristForm, forms.path("WRIST"));
+    ComposerFormState.restore(handForm, forms.path("HAND"));
     ComposerFormState.restore(ankleForm, forms.path("ANKLE"));
     ComposerFormState.restore(hipForm, forms.path("HIP"));
     findingText.setText(state.path("findingText").asText());
@@ -1648,6 +1747,8 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
         currentDraft, brainForm.selection(), trackers.path("brain"));
     wristFindingTracker.restoreSelection(
         currentDraft, wristForm.selection(), trackers.path("wrist"));
+    handFindingTracker.restoreSelection(
+        currentDraft, handForm.selection(), trackers.path("hand"));
     ankleFindingTracker.restoreSelection(
         currentDraft, ankleForm.selection(), trackers.path("ankle"));
     hipFindingTracker.restoreSelection(currentDraft, hipForm.selection(), trackers.path("hip"));
@@ -1801,6 +1902,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
       kneeForm.clearSelections();
       brainForm.clearSelections();
       wristForm.clearSelections();
+      handForm.clearSelections();
       ankleForm.clearSelections();
       hipForm.clearSelections();
       ExamTemplate template =
@@ -1936,6 +2038,13 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     synchronizeWristFindings(true, true);
   }
 
+  private void saveHandFindings() {
+    if (!requireActiveDraft()) {
+      return;
+    }
+    synchronizeHandFindings(true, true);
+  }
+
   private void saveAnkleFindings() {
     if (!requireActiveDraft()) {
       return;
@@ -1965,6 +2074,8 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
       synchronizeBrainFindings(false, false);
     } else if (selectedExamTemplate() == ExamTemplate.WRIST) {
       synchronizeWristFindings(false, false);
+    } else if (selectedExamTemplate() == ExamTemplate.HAND) {
+      synchronizeHandFindings(false, false);
     } else if (selectedExamTemplate() == ExamTemplate.ANKLE) {
       synchronizeAnkleFindings(false, false);
     } else if (selectedExamTemplate() == ExamTemplate.HIP) {
@@ -2105,6 +2216,32 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     if (clearAfterSave) {
       wristFindingTracker.finalizeSelection(currentDraft, ExamTemplate.WRIST);
       wristForm.clearSelections();
+    }
+    if (result.changed()) {
+      refreshAll();
+    }
+    if ((warnWhenEmpty || clearAfterSave) && result.lastFinding() != null) {
+      findingList.setSelectedValue(result.lastFinding(), true);
+    }
+    return true;
+  }
+
+  private boolean synchronizeHandFindings(boolean warnWhenEmpty, boolean clearAfterSave) {
+    var result = handFindingTracker.synchronize(currentDraft, handForm.selection());
+    reportKeptEdits(result);
+    if (!result.hasFindings()) {
+      if (warnWhenEmpty) {
+        showWarning("Select at least one hand finding.");
+      }
+      if (result.changed()) {
+        refreshAll();
+      }
+      return false;
+    }
+
+    if (clearAfterSave) {
+      handFindingTracker.finalizeSelection(currentDraft, ExamTemplate.HAND);
+      handForm.clearSelections();
     }
     if (result.changed()) {
       refreshAll();
@@ -2569,6 +2706,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
 
   private void exportPacket() {
     if (!requireActiveDraft() || exportInProgress) return;
+    savePendingStructuredFindings();
     if (pendingGenericInput) {
       showWarning(
           "Add or update the unfinished finding before completing this case. Your text is saved in the local draft.");
@@ -2665,6 +2803,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
                   result.recorded()
                       ? "Normal case completed locally."
                       : "Normal case could not be completed locally.");
+            if (result.recorded()) showExportToast("✓ Normal case saved");
           } else {
             lastExportDirectory = result.exported().caseDirectory();
             openExportButton.setEnabled(true);
@@ -2673,15 +2812,17 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
                   result.recorded()
                       ? "Packet exported; annotation pass saved locally."
                       : "Packet exported; local annotation save failed.");
-            ComposerDialogSupport.showMessage(
-                ReportComposerTool.this,
-                "Transcription packet saved to:\n"
-                    + result.exported().caseDirectory()
-                    + (result.recorded()
-                        ? ""
-                        : "\nThe local training record could not be completed. Retry export to save it."),
-                BUTTON_NAME,
-                result.recorded() ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.WARNING_MESSAGE);
+            if (result.recorded()) {
+              showExportToast("✓ Exported");
+            } else {
+              ComposerDialogSupport.showMessage(
+                  ReportComposerTool.this,
+                  "Transcription packet saved to:\n"
+                      + result.exported().caseDirectory()
+                      + "\nThe local training record could not be completed. Retry export to save it.",
+                  BUTTON_NAME,
+                  JOptionPane.WARNING_MESSAGE);
+            }
           }
         } catch (Exception error) {
           saveSnapshot(snapshot);
@@ -3201,6 +3342,45 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     String reportText = packet.reportText();
     return "REPORT TEXT / INSTRUCTIONS\n"
         + (reportText.isBlank() ? "[No report text entered]" : reportText);
+  }
+
+  private void showExportToast(String message) {
+    List<DefaultView2d<?>> canvases = new ArrayList<>();
+    for (var viewport : DicomContextReader.visibleCanvases()) {
+      canvases.add(viewport.canvas());
+    }
+    if (canvases.isEmpty()) return;
+    org.weasis.core.ui.editor.image.ViewCanvasOverlay toast =
+        (g, canvas) -> {
+          g.setRenderingHint(
+              java.awt.RenderingHints.KEY_ANTIALIASING,
+              java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+          g.setRenderingHint(
+              java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
+              java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+          g.setFont(canvas.getFont().deriveFont(Font.BOLD, 12f));
+          java.awt.FontMetrics metrics = g.getFontMetrics();
+          int padX = 12;
+          int padY = 4;
+          int width = metrics.stringWidth(message) + padX * 2;
+          int height = metrics.getHeight() + padY * 2;
+          int x = (canvas.getWidth() - width) / 2;
+          int y = 26;
+          g.setColor(new Color(22, 128, 61, 215));
+          g.fillRoundRect(x, y, width, height, height, height);
+          g.setColor(new Color(255, 255, 255, 245));
+          g.drawString(message, x + padX, y + padY + metrics.getAscent());
+        };
+    canvases.forEach(canvas -> ComposerOverlays.set(canvas, EXPORT_TOAST_OVERLAY, toast));
+    if (exportToastTimer != null) exportToastTimer.stop();
+    exportToastTimer =
+        new Timer(
+            1800,
+            event ->
+                canvases.forEach(
+                    canvas -> ComposerOverlays.remove(canvas, EXPORT_TOAST_OVERLAY)));
+    exportToastTimer.setRepeats(false);
+    exportToastTimer.start();
   }
 
   private void showWarning(String message) {
