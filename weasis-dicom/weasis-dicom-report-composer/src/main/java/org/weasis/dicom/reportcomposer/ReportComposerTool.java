@@ -37,8 +37,6 @@ import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.AWTEventListener;
-import java.awt.event.ActionEvent;
-import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.io.File;
@@ -58,15 +56,12 @@ import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
-import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
-import javax.swing.InputMap;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
-import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JMenuItem;
@@ -77,7 +72,6 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
-import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
@@ -234,6 +228,8 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
   private final JLabel outputFolderLabel = new JLabel("No transcription folder selected");
   private final JLabel statusLabel = new JLabel(" ");
   private final JButton exportButton = new JButton("Export Instruction Packet");
+  private final JButton astraButton = new JButton("Astra MRI…");
+  private final Map<String, String> astraJobs = new LinkedHashMap<>();
   private final JButton aiPacketButton = new JButton("AI Packet (Dry Run)");
   private final JPanel aiReportsPanel = new JPanel(new FlowLayout(FlowLayout.TRAILING, 4, 3));
   private final AiMarks aiMarks = new AiMarks();
@@ -1298,7 +1294,11 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
         "Write the labelled images and request a vision model would receive to a local folder."
             + " Nothing is sent.");
     aiPacketButton.addActionListener(event -> exportAiPacket());
-    controls.add(GuiUtils.getFlowLayoutPanel(FlowLayout.TRAILING, 4, 3, aiPacketButton));
+    astraButton.setToolTipText(
+        "Review native MRI slices locally before an optional blinded research request.");
+    astraButton.addActionListener(event -> prepareAstra());
+    controls.add(
+        GuiUtils.getFlowLayoutPanel(FlowLayout.TRAILING, 4, 3, astraButton, aiPacketButton));
     aiReportsPanel.setVisible(false);
     controls.add(aiReportsPanel);
     markingButton.setFocusable(false);
@@ -1747,8 +1747,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
         currentDraft, brainForm.selection(), trackers.path("brain"));
     wristFindingTracker.restoreSelection(
         currentDraft, wristForm.selection(), trackers.path("wrist"));
-    handFindingTracker.restoreSelection(
-        currentDraft, handForm.selection(), trackers.path("hand"));
+    handFindingTracker.restoreSelection(currentDraft, handForm.selection(), trackers.path("hand"));
     ankleFindingTracker.restoreSelection(
         currentDraft, ankleForm.selection(), trackers.path("ankle"));
     hipFindingTracker.restoreSelection(currentDraft, hipForm.selection(), trackers.path("hip"));
@@ -1799,6 +1798,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
       warnLater(CAPTURE_DISCARDED_MESSAGE);
     }
     activeStudyKey = key;
+    refreshAstraButton();
     readTimer.selectStudy(key);
     lumbarLevels.clear();
     activeStudyContext = context;
@@ -2856,6 +2856,99 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
 
   private record ExportCompletion(ExportResult exported, boolean recorded) {}
 
+  private void refreshAstraButton() {
+    String state = astraJobs.get(activeStudyKey);
+    astraButton.setEnabled(state == null && astraJobs.size() < 2);
+    astraButton.setText(
+        state != null ? state : astraJobs.size() >= 2 ? "Astra busy (2)" : "Astra MRI…");
+  }
+
+  private void prepareAstra() {
+    Optional<Selection> selection = activeSelection();
+    if (selection.isEmpty()
+        || activeStudyKey == null
+        || !activeStudyKey.equals(selection.get().context().draftKey())) {
+      showWarning("Select a loaded MRI study first.");
+      return;
+    }
+    var collected =
+        AiPacketSources.research(selection.get().canvas().getSeries(), selectedExamTemplate());
+    if (collected.isEmpty()) {
+      showWarning("No loaded MRI images were found.");
+      return;
+    }
+    String studyKey = activeStudyKey;
+    astraJobs.put(studyKey, "Preparing MRI…");
+    refreshAstraButton();
+    new SwingWorker<AstraStudy, Void>() {
+      @Override
+      protected AstraStudy doInBackground() throws IOException {
+        return AstraStudy.prepare(collected.get(), AI_PACKET_ROOT, Clock.systemDefaultZone());
+      }
+
+      @Override
+      protected void done() {
+        astraJobs.remove(studyKey);
+        refreshAstraButton();
+        try {
+          AstraStudy study = get();
+          if (!studyKey.equals(activeStudyKey)) return;
+          statusLabel.setText("Astra packet saved locally. Nothing sent.");
+          if (AstraPreview.confirm(
+                  ReportComposerTool.this, study, ReportComposerTool.this::openAiPacketFolder)
+              && studyKey.equals(activeStudyKey)) {
+            sendAstra(studyKey, study);
+          }
+        } catch (InterruptedException error) {
+          Thread.currentThread().interrupt();
+        } catch (ExecutionException error) {
+          showWarning("Astra preparation failed. " + error.getCause().getMessage());
+        }
+      }
+    }.execute();
+  }
+
+  private void sendAstra(String studyKey, AstraStudy study) {
+    astraJobs.put(studyKey, "Astra reading…");
+    refreshAstraButton();
+    statusLabel.setText("Astra research in progress. You can switch studies.");
+    new SwingWorker<Boolean, Void>() {
+      @Override
+      protected Boolean doInBackground() throws IOException, InterruptedException {
+        AiProvider provider = AiProvider.OPENAI;
+        Optional<String> key = provider.apiKey();
+        if (key.isEmpty()) return false;
+        AiReports.link(AI_PACKET_ROOT, studyKey, study.directory());
+        AstraRead.send(study, key.get(), provider.endpoint(), Clock.systemDefaultZone());
+        return true;
+      }
+
+      @Override
+      protected void done() {
+        astraJobs.remove(studyKey);
+        refreshAstraButton();
+        try {
+          if (!get()) {
+            if (studyKey.equals(activeStudyKey)) statusLabel.setText("No API key. Nothing sent.");
+            showKeyHelp(AiProvider.OPENAI);
+          } else if (studyKey.equals(activeStudyKey)) {
+            refreshAiReports();
+            statusLabel.setText("Astra draft ready in AI reports.");
+          }
+        } catch (InterruptedException error) {
+          Thread.currentThread().interrupt();
+        } catch (ExecutionException error) {
+          if (studyKey.equals(activeStudyKey)) statusLabel.setText("Astra request failed.");
+          showWarning(
+              "Astra research failed for "
+                  + study.directory().getFileName()
+                  + ". "
+                  + error.getCause().getMessage());
+        }
+      }
+    }.execute();
+  }
+
   private void exportAiPacket() {
     Optional<Selection> selection = activeSelection();
     if (selection.isEmpty()) {
@@ -2965,23 +3058,27 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
   private record AiSendResult(
       AiPacketSender.Sent blind, AiPacketSender.Sent marked, String markedError) {}
 
+  private void showKeyHelp(AiProvider provider) {
+    JTextArea help =
+        new JTextArea(
+            "No "
+                + provider.label()
+                + " API key was found. To add one, paste this into Terminal and press Return:\n\n"
+                + provider.keychainCommand()
+                + "\n\nWhen it asks, paste your key (nothing appears) and press Return. Then"
+                + " clear the clipboard with: pbcopy < /dev/null\nThen send again.");
+    help.setEditable(false);
+    help.setLineWrap(true);
+    help.setWrapStyleWord(true);
+    help.setColumns(60);
+    ComposerDialogSupport.showMessage(
+        this, help, "Send to " + provider.label(), JOptionPane.INFORMATION_MESSAGE);
+  }
+
   private void sendAiPacket(Path packet, AiProvider provider, int imageCount, int markCount) {
     Optional<String> key = provider.apiKey();
     if (key.isEmpty()) {
-      JTextArea help =
-          new JTextArea(
-              "No "
-                  + provider.label()
-                  + " API key was found. To add one, paste this into Terminal and press Return:\n\n"
-                  + provider.keychainCommand()
-                  + "\n\nWhen it asks, paste your key (nothing appears) and press Return. Then"
-                  + " clear the clipboard with: pbcopy < /dev/null\nThen send again.");
-      help.setEditable(false);
-      help.setLineWrap(true);
-      help.setWrapStyleWord(true);
-      help.setColumns(60);
-      ComposerDialogSupport.showMessage(
-          this, help, "Send to " + provider.label(), JOptionPane.INFORMATION_MESSAGE);
+      showKeyHelp(provider);
       return;
     }
     WProperties persistence = GuiUtils.getUICore().getLocalPersistence();
@@ -3121,7 +3218,37 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
 
   private void showAiReport(AiReports.Report report) {
     try {
-      showAiAnswer(Files.readString(report.file()), report.packet());
+      String full = Files.readString(report.file());
+      var review = LumbarReview.load(report, instructionHistory);
+      if (review.isEmpty()) {
+        showAiAnswer(full, report.packet());
+        return;
+      }
+      String studyKey = activeStudyKey;
+      ReportDraft original = currentDraft;
+      var edited = review.get().show(this, full, this::openAiPacketFolder);
+      if (edited.isEmpty()) return;
+      if (studyKey == null
+          || !studyKey.equals(activeStudyKey)
+          || original == null
+          || original != currentDraft
+          || !studyKey.equals(original.context().draftKey())
+          || selectedExamTemplate() != ExamTemplate.LUMBAR_SPINE
+          || !AiReports.forStudy(AI_PACKET_ROOT, studyKey).contains(report)
+          || activeSelection().filter(s -> studyKey.equals(s.context().draftKey())).isEmpty()) {
+        showWarning("Open the original lumbar study to append shorthand. No instructions changed.");
+        return;
+      }
+      String existing = reportInstructions.getText();
+      String addition = edited.get();
+      if (existing.stripTrailing().equals(addition)
+          || existing.stripTrailing().endsWith("\n" + addition)) {
+        statusLabel.setText("These instructions are already present.");
+        return;
+      }
+      reportInstructions.append(
+          (existing.isEmpty() || existing.endsWith("\n") ? "" : "\n") + addition);
+      statusLabel.setText("Reviewed shorthand appended to instructions.");
     } catch (IOException e) {
       showWarning("That AI report is no longer available.");
       refreshAiReports();
@@ -3353,8 +3480,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     org.weasis.core.ui.editor.image.ViewCanvasOverlay toast =
         (g, canvas) -> {
           g.setRenderingHint(
-              java.awt.RenderingHints.KEY_ANTIALIASING,
-              java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+              java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
           g.setRenderingHint(
               java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
               java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
@@ -3377,8 +3503,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
         new Timer(
             1800,
             event ->
-                canvases.forEach(
-                    canvas -> ComposerOverlays.remove(canvas, EXPORT_TOAST_OVERLAY)));
+                canvases.forEach(canvas -> ComposerOverlays.remove(canvas, EXPORT_TOAST_OVERLAY)));
     exportToastTimer.setRepeats(false);
     exportToastTimer.start();
   }

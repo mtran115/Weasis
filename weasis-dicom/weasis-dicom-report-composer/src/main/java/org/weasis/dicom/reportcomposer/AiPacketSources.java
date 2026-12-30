@@ -51,6 +51,15 @@ final class AiPacketSources {
 
   static Optional<Collected> collect(
       MediaSeries<?> anchor, ExamTemplate template, String examTitle) {
+    return collect(anchor, template, examTitle, false);
+  }
+
+  static Optional<Collected> research(MediaSeries<?> anchor, ExamTemplate template) {
+    return collect(anchor, template, template.toString(), true);
+  }
+
+  private static Optional<Collected> collect(
+      MediaSeries<?> anchor, ExamTemplate template, String examTitle, boolean research) {
     if (anchor == null || !(anchor.getTagValue(TagW.ExplorerModel) instanceof DicomModel model)) {
       return Optional.empty();
     }
@@ -63,12 +72,17 @@ final class AiPacketSources {
     String modality = "";
     for (MediaSeriesGroup child : List.copyOf(model.getChildren(study))) {
       if (child instanceof MediaSeries<?> mediaSeries) {
-        Optional<AiPacketPlan.SourceSeries> source = series(mediaSeries);
+        Optional<AiPacketPlan.SourceSeries> source = series(mediaSeries, research);
         source.ifPresent(series::add);
         if (modality.isEmpty() && source.isPresent()) {
           modality = text(Tag.Modality, mediaSeries);
         }
       }
+    }
+    if (research) {
+      return Optional.of(
+          new Collected(
+              new AiPacketPlan.Study(template, examTitle, modality, "", ""), List.copyOf(series)));
     }
     Object ageTag = value(Tag.PatientAge, study, patient, anchor);
     Object birthDate = value(Tag.PatientBirthDate, patient, study, anchor);
@@ -116,7 +130,8 @@ final class AiPacketSources {
     return years > OLDEST_EXACT_AGE ? "90 or older" : years + " years";
   }
 
-  private static Optional<AiPacketPlan.SourceSeries> series(MediaSeries<?> series) {
+  private static Optional<AiPacketPlan.SourceSeries> series(
+      MediaSeries<?> series, boolean research) {
     List<AiPacketPlan.SourceSlice> slices = new ArrayList<>();
     List<?> media = series.copyOfMedias(null, null);
     DicomImageElement first = null;
@@ -126,7 +141,7 @@ final class AiPacketSources {
         slices.add(
             new AiPacketPlan.SourceSlice(
                 SourceDicomMetadata.reference(image, series, index + 1, media.size()),
-                () -> render(image)));
+                () -> research ? renderResearch(image) : render(image)));
       }
     }
     if (first == null) {
@@ -172,6 +187,19 @@ final class AiPacketSources {
       String formatted = String.format(Locale.ROOT, "%.2f", number).replaceAll("\\.?0+$", "");
       parameters.add(name + " " + formatted + " " + unit);
     }
+  }
+
+  // The cached tags of the first image alone cannot establish eligibility for the stack.
+  private static BufferedImage renderResearch(DicomImageElement image) {
+    var header = image.getMediaReader().getDicomObject();
+    if (header == null
+        || !"MR".equals(header.getString(Tag.Modality))
+        || !AstraStudy.mrStorage(header.getString(Tag.SOPClassUID, ""))
+        || "YES".equalsIgnoreCase(header.getString(Tag.BurnedInAnnotation))
+        || "YES".equalsIgnoreCase(header.getString(Tag.RecognizableVisualFeatures))) {
+      throw new IllegalStateException("Check image type and identity flags.");
+    }
+    return render(image);
   }
 
   /** Per-slice auto window/level for MR (the numpad + estimate), else the image's default. */

@@ -1,8 +1,63 @@
 # Weasis Report Composer V1
 
-Report Composer is an experimental, local-only reporting tool for the custom Weasis build. It
-creates a concise instruction packet for a transcriptionist; it does not create or modify the
-final formatted radiology report.
+Report Composer creates a local instruction packet for a transcriptionist. Optional AI research
+requests send reviewed images to an external provider. AI drafts stay separate from transcription.
+
+## Astra MRI research
+
+1. Load a **synthetic or approved de-identified** MRI. Wait for all series to load. Confirm the
+   exam template in Compose. Choose **General MRI** if there is no matching template.
+2. In **Preview → Astra MRI…**, review the packet. Check the series list and exclusions against
+   the viewer. Scroll through slices, using **1:1** for fine detail. **Open local packet** shows
+   the PNGs, manifest and request with file placeholders. **Keep local** exits without a network
+   call or API key. Reopen Astra MRI to prepare a fresh snapshot.
+3. Only after checking for identifiers and confirming authorization, check the review box and
+   choose **Send to OpenAI**. This makes one paid request per approved study. Composer uses
+   `OPENAI_API_KEY` or the existing macOS login Keychain service `weasis-ai-openai`. Missing
+   credentials trigger setup instructions. No automatic uploads, repeats or marked reads occur.
+4. Continue reading independently. Up to two studies can run at once per Composer. Return to
+   **Preview → AI reports** on the original study to reveal the draft. Keep Weasis open while it
+   runs. The report includes source references, limitations, elapsed time and token usage.
+   Check each citation against the images. The software verifies that the IDs exist, not that
+   the observations are correct.
+
+The packet includes all eligible loaded MR slices at their original matrix size after per-slice
+windowing, encoded as PNG. Scouts, captures, mixed planes, stacks under three images and series
+with invalid geometry are excluded. A failed render or oversized packet stops preparation.
+The request includes standardized exam and sequence labels, geometry and acquisition parameters.
+It omits demographics, raw descriptions, DICOM files, UIDs, report text and user marks.
+The exporter checks DICOM identity flags but cannot detect or redact identifying pixels.
+Treat local files as sensitive. Composer prunes packet directories older than five days during
+subsequent exports. Deleting a local packet does not affect provider retention.
+
+The [Astra model](https://developers.openai.com/api/docs/models/gpt-6.3-astra) request uses
+`max` reasoning, original image detail, a 64,000-token output cap and `store: false`.
+Review the [data controls](https://developers.openai.com/api/docs/guides/your-data) before use.
+Preview cost uses a rough patch estimate and a 25,000-token output scenario. The saved
+`answer-astra.json` includes reported usage, elapsed seconds and an uncached standard-price
+estimate. Actual billing can vary with caching, service tier and pricing changes.
+[OpenAI's vision limitations](https://developers.openai.com/api/docs/guides/images-vision#limitations)
+warn against specialized medical interpretation. Use this for research only.
+
+### Lumbar shorthand
+
+Open a saved **Lumbar spine MRI** Astra read under **Preview → AI reports**. The review window
+has three tabs. **My shorthand** is a temporary editable draft, **Full read** retains the original
+interpretation, and **Evidence** lets you select a citation to inspect its saved PNG and finding.
+Earlier packets use partial local conversion. Reopening them does not send another request.
+New lumbar reads include per-finding phrases in the same structured response. Always compare
+the shorthand with the full read, especially for uncertainty, coverage, and transitional anatomy.
+
+Composer groups positive phrases by level. The confirmed rules use “Disc bulge”, “bl”,
+“NF stenosis” and ungraded anterolisthesis. Local instruction history can enable only three
+additional spellings, “endp”, “hyperint” and “nonspec”. Each needs at least five distinct
+lumbar instruction texts and twice as many uses as its full spelling. No saved instructions,
+patient examples or personalized dictionary are added to the image request.
+
+After reviewing and editing, check the confirmation and choose **Append to instructions**.
+The original study and lumbar template must still be selected. This adds only the reviewed
+text to the existing instructions. Closing the review discards temporary edits. Export remains
+a separate action. Existing structured findings can overlap, so check for duplication.
 
 ## Workflow
 
@@ -247,8 +302,8 @@ report template.
   radiologist remains responsible for reviewing the generated findings and impression.
 - Drafts, unfinished form input, and key images restore when the same study is reopened.
 - A capture supports multiple optional arrows.
-- Export is local filesystem output. A Google Drive-synced folder handles delivery; the module does
-  not call Google APIs or any AI service.
+- Export is local filesystem output. A Google Drive-synced folder handles delivery; the module makes
+  no API calls during transcription export.
 - The packet includes patient information, so its destination must remain within the approved
   clinical workflow.
 

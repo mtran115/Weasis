@@ -16,7 +16,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.weasis.core.api.gui.util.AppProperties;
@@ -61,6 +63,28 @@ final class ReportInstructionHistory {
     } catch (IOException error) {
       LOGGER.warn("Cannot append Report Composer instruction history", error);
     }
+  }
+
+  // Re-exports of identical instructions cast only one vote. Never use structured form prose.
+  synchronized LumbarShorthand.Style lumbarStyle() {
+    Set<String> texts = new HashSet<>();
+    try (var reader = Files.newBufferedReader(historyPath)) {
+      String line;
+      while ((line = reader.readLine()) != null) {
+        try {
+          var row = MAPPER.readTree(line);
+          if (ExamTemplate.LUMBAR_SPINE.name().equals(row.path("exam").asText())) {
+            String value = row.path("instructions").asText("").strip();
+            if (!value.isBlank()) texts.add(value);
+          }
+        } catch (IOException ignored) {
+          // A damaged or incomplete history line does not invalidate earlier exports.
+        }
+      }
+    } catch (IOException ignored) {
+      // The confirmed rules also work on a new installation.
+    }
+    return LumbarShorthand.Style.learn(texts);
   }
 
   private record HistoryEntry(String recordedAt, String exam, String instructions) {}

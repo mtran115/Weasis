@@ -105,17 +105,7 @@ final class AiPacketExporter {
   private AiPacketExporter() {}
 
   static Result export(AiPacketPlan plan, Path root, Clock clock) throws IOException {
-    Files.createDirectories(root);
-    prune(root, clock.instant().minus(KEEP));
-    byte[] suffix = new byte[3];
-    RANDOM.nextBytes(suffix);
-    String name =
-        PREFIX
-            + FOLDER_TIME.format(LocalDateTime.now(clock))
-            + "-"
-            + HexFormat.of().formatHex(suffix);
-    Path partial = root.resolve("." + name);
-    Files.createDirectories(partial.resolve("images"));
+    Path partial = startPacket(root, clock);
     try {
       Written written = writeImages(plan, partial);
       String overview = overview(plan);
@@ -149,8 +139,7 @@ final class AiPacketExporter {
           partial.resolve("README.txt"),
           readme(plan, written, textTokens, LocalDateTime.now(clock)),
           StandardCharsets.UTF_8);
-      Path directory = root.resolve(name);
-      Files.move(partial, directory, StandardCopyOption.ATOMIC_MOVE);
+      Path directory = finishPacket(partial);
       return new Result(
           directory,
           written.files().size(),
@@ -622,6 +611,28 @@ final class AiPacketExporter {
         : image.getType();
   }
 
+  static Path startPacket(Path root, Clock clock) throws IOException {
+    Files.createDirectories(root);
+    prune(root, clock.instant().minus(KEEP));
+    byte[] suffix = new byte[3];
+    RANDOM.nextBytes(suffix);
+    String name =
+        PREFIX
+            + FOLDER_TIME.format(LocalDateTime.now(clock))
+            + "-"
+            + HexFormat.of().formatHex(suffix);
+    Path partial = root.resolve("." + name);
+    Files.createDirectories(partial.resolve("images"));
+    return partial;
+  }
+
+  static Path finishPacket(Path partial) throws IOException {
+    return Files.move(
+        partial,
+        partial.resolveSibling(partial.getFileName().toString().substring(1)),
+        StandardCopyOption.ATOMIC_MOVE);
+  }
+
   private static void prune(Path root, Instant cutoff) {
     try (Stream<Path> children = Files.list(root)) {
       for (Path child : children.toList()) {
@@ -637,7 +648,7 @@ final class AiPacketExporter {
     }
   }
 
-  private static void deleteRecursively(Path path) {
+  static void deleteRecursively(Path path) {
     if (!Files.exists(path)) {
       return;
     }

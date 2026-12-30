@@ -154,7 +154,7 @@ record AiPacketPlan(
 
   private record Accepted(SourceSeries source, Plane plane) {}
 
-  private static Optional<String> exclusionReason(SourceSeries source) {
+  static Optional<String> exclusionReason(SourceSeries source) {
     String imageType = text(source.imageType()).toUpperCase(Locale.ROOT);
     if (source.slices().isEmpty()) {
       return Optional.of("no images");
@@ -174,6 +174,9 @@ record AiPacketPlan(
     }
     List<ImageGeometry> geometries =
         source.slices().stream().map(slice -> slice.reference().geometry()).toList();
+    if (geometries.stream().anyMatch(g -> AiPacketGeometry.plane(g).isEmpty())) {
+      return Optional.of("missing or invalid image geometry");
+    }
     Plane plane = AiPacketGeometry.plane(geometries.getFirst()).orElseThrow();
     if (geometries.stream().anyMatch(g -> AiPacketGeometry.plane(g).orElseThrow() != plane)) {
       return Optional.of("slices in different planes, like a localizer");
