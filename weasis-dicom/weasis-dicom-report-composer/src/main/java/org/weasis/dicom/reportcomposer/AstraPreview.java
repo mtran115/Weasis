@@ -33,7 +33,22 @@ import javax.swing.SwingUtilities;
 final class AstraPreview {
   private AstraPreview() {}
 
-  static boolean confirm(Component parent, AstraStudy study, Consumer<Path> openFolder) {
+  static boolean confirm(
+      Component parent,
+      AstraStudy study,
+      Consumer<Path> openFolder,
+      AstraQueue.Entry prior,
+      AstraQueue.View queue) {
+    return confirm(parent, study, openFolder, prior, queue, "Local preview");
+  }
+
+  static boolean confirm(
+      Component parent,
+      AstraStudy study,
+      Consumer<Path> openFolder,
+      AstraQueue.Entry prior,
+      AstraQueue.View queue,
+      String title) {
     int count = study.frames().size();
     JPanel panel = new JPanel(new BorderLayout(12, 10));
     JLabel image = new JLabel();
@@ -92,11 +107,13 @@ final class AstraPreview {
     String summary =
         String.format(
             Locale.ROOT,
-            "OPENAI  /  %s  /  max%nOne paid request • original detail%n~%,d input tokens • ~$%.2f with 25k output%nOutput cap %,d tokens • estimate only%n%n%s%n%nEXCLUDED SERIES%n%s",
+            "OPENAI  /  %s  /  max%n%s • one paid request • original detail%n~%,d input tokens • ~$%.2f with 25k output%nOutput cap %,d tokens%nBudget reserve ~$%.2f • estimate only%n%n%s%n%nEXCLUDED SERIES%n%s",
             AstraRead.MODEL,
+            study.mode().label,
             study.estimatedTokens(),
             AstraRead.cost(study.estimatedTokens(), 25000),
             AstraRead.MAX_OUTPUT,
+            AstraQueue.reservation(study.estimatedTokens()) / 100.0,
             study.overview(),
             study.exclusions().isEmpty() ? "None" : String.join("\n", study.exclusions()));
     JTextArea details = new JTextArea(summary, 12, 29);
@@ -114,24 +131,42 @@ final class AstraPreview {
         new JCheckBox(
             "I reviewed these images and labels. The data is de-identified and approved for sending to OpenAI.");
     footer.add(reviewed);
+    JCheckBox repeat = new JCheckBox();
+    if (prior != null) {
+      repeat.setText(
+          "Previous submission · "
+              + prior.state().label
+              + ". I approve another paid request for this same snapshot.");
+      footer.add(repeat);
+    }
+    if (queue.error() != null) footer.add(new JLabel(queue.error()));
+    else if (queue.paused())
+      footer.add(new JLabel("Queue paused. Approved requests wait for Resume."));
     panel.add(footer, BorderLayout.SOUTH);
     JButton folder = new JButton("Open local packet");
     folder.addActionListener(event -> openFolder.accept(study.directory()));
-    JButton send = new JButton("Send to OpenAI");
+    JButton send = new JButton("Queue for OpenAI");
     send.setEnabled(false);
-    reviewed.addItemListener(event -> send.setEnabled(reviewed.isSelected()));
+    java.awt.event.ItemListener updateApproval =
+        event ->
+            send.setEnabled(
+                queue.error() == null
+                    && reviewed.isSelected()
+                    && (prior == null || repeat.isSelected()));
+    reviewed.addItemListener(updateApproval);
+    repeat.addItemListener(updateApproval);
     JButton close = new JButton("Keep local");
     boolean[] approved = {false};
     close.addActionListener(event -> SwingUtilities.getWindowAncestor(close).dispose());
     send.addActionListener(
         event -> {
-          approved[0] = reviewed.isSelected();
+          approved[0] = send.isEnabled() && reviewed.isSelected();
           SwingUtilities.getWindowAncestor(send).dispose();
         });
     JOptionPane.showOptionDialog(
         parent,
         panel,
-        "Astra MRI research  •  Local preview",
+        "Astra MRI research  •  " + title,
         JOptionPane.DEFAULT_OPTION,
         JOptionPane.PLAIN_MESSAGE,
         null,

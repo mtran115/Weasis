@@ -187,6 +187,8 @@ class AiPacketExporterTest {
     Path old = Files.createDirectories(root.resolve("ai-packet-20260920-080000-abcdef"));
     Path recent = Files.createDirectories(root.resolve("ai-packet-20261003-080000-abcdef"));
     Path unrelated = Files.createDirectories(root.resolve("notes"));
+    Path oldMap = Files.createFile(root.resolve("." + old.getFileName() + ".frames.json"));
+    Path recentMap = Files.createFile(root.resolve("." + recent.getFileName() + ".frames.json"));
     Files.setLastModifiedTime(old, FileTime.from(CLOCK.instant().minus(Duration.ofDays(10))));
     Files.setLastModifiedTime(unrelated, FileTime.from(CLOCK.instant().minus(Duration.ofDays(10))));
     Files.setLastModifiedTime(recent, FileTime.from(CLOCK.instant().minus(Duration.ofDays(1))));
@@ -199,6 +201,8 @@ class AiPacketExporterTest {
     AiPacketExporter.Result result = AiPacketExporter.export(plan, root, CLOCK);
 
     assertFalse(Files.exists(old));
+    assertFalse(Files.exists(oldMap));
+    assertTrue(Files.exists(recentMap));
     assertTrue(Files.exists(recent));
     assertTrue(Files.exists(unrelated));
     BufferedImage written = ImageIO.read(result.directory().resolve("images/S1-01.png").toFile());

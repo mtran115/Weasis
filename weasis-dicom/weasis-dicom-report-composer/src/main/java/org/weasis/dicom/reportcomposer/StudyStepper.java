@@ -10,8 +10,12 @@
 package org.weasis.dicom.reportcomposer;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import javax.swing.SwingUtilities;
 import org.weasis.core.api.explorer.DataExplorerView;
 import org.weasis.core.api.gui.util.GuiUtils;
@@ -63,6 +67,42 @@ final class StudyStepper {
     if (!(view instanceof DicomExplorer explorer) || viewer == null) return;
     adjacent(orderedStudies(explorer), current, backwards)
         .ifPresent(study -> hang(viewer, explorer, study));
+  }
+
+  private static String studyHash(MediaSeriesGroup study) {
+    String uid = SourceDicomMetadata.text(org.dcm4che3.data.Tag.StudyInstanceUID, study);
+    return uid.isBlank() ? "" : AiReports.hash(uid);
+  }
+
+  static Set<String> loadedResearchStudies() {
+    return uniqueStudies().keySet();
+  }
+
+  static Map<String, MediaSeriesGroup> uniqueStudies() {
+    var view = GuiUtils.getUICore().getExplorerPlugin(DicomExplorer.NAME);
+    if (!(view instanceof DicomExplorer explorer)) return Map.of();
+    var unique = new LinkedHashMap<String, MediaSeriesGroup>();
+    var seen = new HashSet<String>();
+    for (var study : orderedStudies(explorer)) {
+      var hash = studyHash(study);
+      if (hash.isEmpty()) continue;
+      if (seen.add(hash)) unique.put(hash, study);
+      else unique.remove(hash);
+    }
+    return unique;
+  }
+
+  boolean openResearchStudy(String hash) {
+    var view = GuiUtils.getUICore().getExplorerPlugin(DicomExplorer.NAME);
+    var viewer = EventManager.getInstance().getSelectedView2dContainer();
+    if (!(view instanceof DicomExplorer explorer) || viewer == null) return false;
+    var matches =
+        orderedStudies(explorer).stream()
+            .filter(study -> !hash.isEmpty() && studyHash(study).equals(hash))
+            .toList();
+    if (matches.size() != 1) return false;
+    hang(viewer, explorer, matches.getFirst());
+    return true;
   }
 
   // Patients and studies as the explorer lists them, leaving out studies without images.

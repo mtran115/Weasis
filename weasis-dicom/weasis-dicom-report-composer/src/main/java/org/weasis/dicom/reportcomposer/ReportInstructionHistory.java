@@ -44,6 +44,14 @@ final class ReportInstructionHistory {
     this.historyPath = Objects.requireNonNull(historyPath).toAbsolutePath().normalize();
   }
 
+  AstraMappings mappings() {
+    return new AstraMappings(historyPath.resolveSibling("astra-mappings.json"));
+  }
+
+  AstraFeedback feedback() {
+    return new AstraFeedback(historyPath.resolveSibling("astra-feedback"), mappings());
+  }
+
   synchronized void record(ExamTemplate exam, String instructions) {
     String cleanInstructions = ComposerText.clean(instructions);
     if (exam == null || cleanInstructions.isBlank()) {
@@ -67,13 +75,17 @@ final class ReportInstructionHistory {
 
   // Re-exports of identical instructions cast only one vote. Never use structured form prose.
   synchronized LumbarShorthand.Style lumbarStyle() {
+    return spineStyle(ExamTemplate.LUMBAR_SPINE);
+  }
+
+  synchronized LumbarShorthand.Style spineStyle(ExamTemplate exam) {
     Set<String> texts = new HashSet<>();
     try (var reader = Files.newBufferedReader(historyPath)) {
       String line;
       while ((line = reader.readLine()) != null) {
         try {
           var row = MAPPER.readTree(line);
-          if (ExamTemplate.LUMBAR_SPINE.name().equals(row.path("exam").asText())) {
+          if (exam.name().equals(row.path("exam").asText())) {
             String value = row.path("instructions").asText("").strip();
             if (!value.isBlank()) texts.add(value);
           }

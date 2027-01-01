@@ -74,6 +74,29 @@ class ComposerViewLayoutTest {
         });
   }
 
+  @Test
+  void reviewSharesPreviewColumnAndKeepsKeyboardTargets() throws Exception {
+    SwingUtilities.invokeAndWait(
+        () -> {
+          var review = new JPanel();
+          var views =
+              new ComposerViewLayout(
+                  List.of("Compose", "Key Images", "Preview", "AI Review"),
+                  List.of(new JPanel(), new JPanel(), new JPanel(), review));
+          views.show(ComposerViewLayout.AI_REVIEW);
+          views.setMode(Mode.COLUMNS);
+          assertTrue(views.contains(review));
+          assertTrue(views.isVisible(ComposerViewLayout.COMPOSE));
+          assertTrue(views.isVisible(ComposerViewLayout.KEY_IMAGES));
+          assertTrue(views.isVisible(ComposerViewLayout.AI_REVIEW));
+          assertFalse(views.isVisible(ComposerViewLayout.PREVIEW));
+          views.show(ComposerViewLayout.PREVIEW);
+          assertFalse(views.isVisible(ComposerViewLayout.AI_REVIEW));
+          views.setMode(Mode.TABS);
+          assertEquals(ComposerViewLayout.PREVIEW, views.selectedView());
+        });
+  }
+
   private static ComposerViewLayout layout(JPanel compose, JPanel keyImages, JPanel preview) {
     return new ComposerViewLayout(
         List.of("Compose", "Key Images", "Preview"), List.of(compose, keyImages, preview));

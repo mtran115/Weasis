@@ -150,7 +150,9 @@ final class ComposerNavigationShortcuts implements KeyEventDispatcher {
     }
     if (command == Command.EXPORT) {
       if (!composer.isDisplayable()) return false;
-      if (focus != null && acceptsFocus(focus) && active == SwingUtilities.getWindowAncestor(focus)) {
+      if (focus != null
+          && acceptsFocus(focus)
+          && active == SwingUtilities.getWindowAncestor(focus)) {
         return true;
       }
       Window composerWindow = SwingUtilities.getWindowAncestor(composer);
@@ -216,7 +218,7 @@ final class ComposerNavigationShortcuts implements KeyEventDispatcher {
     swallowTyped = false;
     Component focus = focusOwner();
     // Custom unmodified bindings must still leave ordinary typing and Option characters alone.
-    if (focus instanceof JTextComponent
+    if ((focus instanceof JTextComponent || AstraReviewPanel.ownsFocus(focus))
         && (event.getModifiersEx() & (InputEvent.META_DOWN_MASK | InputEvent.CTRL_DOWN_MASK)) == 0)
       return false;
     if (focusPhraseSearch != null && isPhraseSearchShortcut(event)) {

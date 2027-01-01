@@ -64,6 +64,10 @@ class LumbarShorthandTest {
         "Hyperintense nonspecific endp lesion.",
         style.phrase("Hyperintense nonspecific endplate lesion."));
     assertEquals(1, style.aliases().size());
+    assertEquals(
+        "Nonspec endplate lesion.",
+        history.spineStyle(ExamTemplate.CERVICAL_SPINE).phrase("Nonspecific endplate lesion"));
+    assertTrue(history.spineStyle(ExamTemplate.THORACIC_SPINE).aliases().isEmpty());
   }
 
   @Test
@@ -75,6 +79,17 @@ class LumbarShorthandTest {
     assertTrue(lumbar.at(path + "properties/phrases/items/properties/level/enum").isArray());
     assertTrue(lumbar.at(path + "required").toString().contains("phrases"));
     assertFalse(lumbar.path("instructions").asText().contains("endp changes"));
+  }
+
+  @Test
+  void scratchViewUsesTheSameOverviewOnceAndFlagsItForReview() {
+    var answer = JSON.createObjectNode();
+    var findings = answer.putArray("findings");
+    findings.add(AstraReviewTest.finding("L3-4", "Mild disc desiccation."));
+    findings.add(AstraReviewTest.finding("L4-5", "Disc T2 signal loss."));
+    var draft = LumbarShorthand.format(answer, STYLE);
+    assertEquals("Spondylosis.", draft.text());
+    assertEquals(List.of(1, 2), draft.review());
   }
 
   @Test

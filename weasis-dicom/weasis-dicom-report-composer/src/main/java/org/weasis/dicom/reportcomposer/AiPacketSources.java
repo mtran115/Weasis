@@ -190,7 +190,7 @@ final class AiPacketSources {
   }
 
   // The cached tags of the first image alone cannot establish eligibility for the stack.
-  private static BufferedImage renderResearch(DicomImageElement image) {
+  static BufferedImage renderResearch(DicomImageElement image) {
     var header = image.getMediaReader().getDicomObject();
     if (header == null
         || !"MR".equals(header.getString(Tag.Modality))

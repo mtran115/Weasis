@@ -73,7 +73,8 @@ class AstraReadTest {
                     series("5", "T1 PRIVATE NAME", slices),
                     series("3", "Scout PRIVATE NAME", slices))),
             root,
-            CLOCK);
+            CLOCK,
+            "study-a");
     assertEquals(200, study.frames().size());
     assertEquals(1, study.exclusions().size());
     assertTrue(study.overview().contains("T1"));
@@ -115,6 +116,35 @@ class AstraReadTest {
   }
 
   @Test
+  void oneRequestRoundTripsAnEditableTargetButNeverTransmitsTheFrameMap() throws Exception {
+    var slices =
+        IntStream.range(0, 3)
+            .mapToObj(
+                i ->
+                    new SourceSlice(
+                        AstraEvidenceTest.ref(i, i + 1),
+                        () -> new BufferedImage(200, 200, BufferedImage.TYPE_BYTE_GRAY)))
+            .toList();
+    var study = prepare(slices);
+    AiReports.link(root, "study-a", study.directory());
+    var draft = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(DRAFT);
+    draft.putArray("key_images").add(AstraEvidenceTest.target(1, "S1-01"));
+    var body = respond(study, "completed", draft.toString());
+    assertEquals(7, body.at("/input/0/content").size());
+    assertFalse(body.toString().contains("private-"));
+    assertFalse(body.toString().contains(study.bindings().get("S1-01").identity()));
+    var report = AiReports.forStudy(root, "study-a").getFirst();
+    var review =
+        AstraReview.load("study-a", report, new ReportInstructionHistory(root.resolve("history")));
+    assertEquals(1, review.proposals().size());
+    assertTrue(review.kept().isEmpty());
+    assertEquals(
+        study.bindings().get("S1-01"),
+        review.items().getFirst().source.citations().getFirst().binding());
+    assertFalse(Files.readString(report.file()).contains("Tendon insertion"));
+  }
+
+  @Test
   void rejectsUncitedOrUnknownImagesAndIncompleteResults() throws Exception {
     var study = prepare(axials(1, 2, 3));
     for (String draft :
@@ -147,12 +177,61 @@ class AstraReadTest {
     }
   }
 
-  private AstraStudy prepare(List<SourceSlice> slices) throws IOException {
-    return AstraStudy.prepare(
-        new AiPacketSources.Collected(STUDY, List.of(series("1", "T2", slices))), root, CLOCK);
+  @Test
+  void highSensitivityIsOptInAndPreservesUncertaintyAndCitationOrder() throws Exception {
+    var slices =
+        IntStream.range(0, 3)
+            .mapToObj(
+                i ->
+                    new SourceSlice(
+                        AstraEvidenceTest.ref(i, i + 1),
+                        () -> new BufferedImage(200, 200, BufferedImage.TYPE_BYTE_GRAY)))
+            .toList();
+    var loaded = new AiPacketSources.Collected(STUDY, List.of(series("1", "T2", slices)));
+    var standard = AstraStudy.prepare(loaded, root, CLOCK, "study-a");
+    var sensitive = AstraStudy.prepare(loaded, root, CLOCK, "study-a", AstraRead.Mode.SENSITIVE);
+    assertFalse(
+        Files.readString(standard.directory().resolve("request.json")).contains("review_group"));
+    assertFalse(standard.fingerprint().equals(sensitive.fingerprint()));
+    var draft = JSON.createObjectNode().put("impression", "Synthetic");
+    draft.putArray("limitations");
+    var subtle =
+        AstraReviewTest.finding("L4–L5", "Possible right-sided change.")
+            .put("review_group", "also_check");
+    var main = AstraReviewTest.finding("L1–L2", "Test observation.").put("review_group", "main");
+    draft.putArray("findings").add(subtle).add(main);
+    draft.putArray("key_images").add(AstraEvidenceTest.target(1, "S1-02"));
+    AiReports.link(root, "study-a", sensitive.directory());
+    var request = respond(sensitive, "completed", draft.toString());
+    assertTrue(request.path("instructions").asText().contains("plausible subtle"));
+    assertTrue(
+        request
+            .at("/text/format/schema/properties/findings/items/properties/review_group")
+            .isObject());
+    var report = AiReports.forStudy(root, "study-a").getFirst();
+    assertTrue(report.model().contains("High sensitivity"));
+    var review =
+        AstraReview.load("study-a", report, new ReportInstructionHistory(root.resolve("history")));
+    assertFalse(review.items().getFirst().source.alsoCheck());
+    var candidate = review.items().getLast();
+    assertTrue(candidate.source.alsoCheck());
+    assertTrue(candidate.wording().contains("Possible right-sided"));
+    assertEquals(review.proposals().getFirst(), candidate.source.citations().getFirst().proposal());
+    assertEquals(AstraReview.Decision.PENDING, candidate.decision());
+    assertTrue(review.fullRead().contains("Also check"));
+    assertThrows(IOException.class, () -> respond(sensitive, "completed", DRAFT));
   }
 
-  private JsonNode respond(AstraStudy study, String status, String draft) throws Exception {
+  private AstraStudy prepare(List<SourceSlice> slices) throws IOException {
+    return AstraStudy.prepare(
+        new AiPacketSources.Collected(STUDY, List.of(series("1", "T2", slices))),
+        root,
+        CLOCK,
+        "study-a");
+  }
+
+  static JsonNode respond(AstraStudy study, String status, String draft)
+      throws IOException, InterruptedException {
     var request = new AtomicReference<JsonNode>();
     HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.createContext(

@@ -312,6 +312,11 @@ final class SequenceStepper {
         .ifPresent(series -> dicomExplorer.displaySeriesInViewSlot(series, null, viewIndex));
   }
 
+  static boolean openResearchStudy(String hash) {
+    var stepper = installed;
+    return stepper != null && stepper.studies.openResearchStudy(hash);
+  }
+
   /** The study being read in the selected viewer, if any. */
   static synchronized Optional<MediaSeriesGroup> studyBeingRead() {
     ImageViewerPlugin<DicomImageElement> viewer =

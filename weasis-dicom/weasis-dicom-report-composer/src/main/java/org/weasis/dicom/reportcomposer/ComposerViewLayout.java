@@ -40,9 +40,11 @@ final class ComposerViewLayout {
   static final int COMPOSE = 0;
   static final int KEY_IMAGES = 1;
   static final int PREVIEW = 2;
+  static final int AI_REVIEW = 3;
 
   private final JPanel holder = new JPanel(new BorderLayout());
   private final JTabbedPane tabs = new JTabbedPane();
+  private final JTabbedPane reviewTabs = new JTabbedPane();
   private final List<String> titles;
   private final List<Component> views;
   private final List<JPanel> columns = new ArrayList<>();
@@ -50,15 +52,15 @@ final class ComposerViewLayout {
   private final JSplitPane trailingSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
   private final JSplitPane columnSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
   private final List<Runnable> visibilityListeners = new ArrayList<>();
-  private final String[] toolTips = new String[3];
-  private final boolean[] enabled = {true, true, true};
+  private final String[] toolTips = new String[4];
+  private final boolean[] enabled = {true, true, true, true};
   private Mode mode;
   private int selectedTab = COMPOSE;
   private boolean columnsSized;
 
   ComposerViewLayout(List<String> titles, List<Component> views) {
-    if (titles.size() != 3 || views.size() != 3) {
-      throw new IllegalArgumentException("The composer has exactly three views.");
+    if (titles.size() != views.size() || (views.size() != 3 && views.size() != 4)) {
+      throw new IllegalArgumentException("Expected three views and an optional AI review.");
     }
     this.titles = List.copyOf(titles);
     this.views = List.copyOf(views);
@@ -80,6 +82,7 @@ final class ComposerViewLayout {
     trailingSplit.setResizeWeight(0.5);
     columnSplit.setResizeWeight(0.4);
     tabs.addChangeListener(event -> fireVisibilityChanged());
+    reviewTabs.addChangeListener(event -> fireVisibilityChanged());
     setMode(Mode.TABS);
   }
 
@@ -97,9 +100,15 @@ final class ComposerViewLayout {
     if (mode == Mode.TABS) {
       selectedTab = Math.max(COMPOSE, tabs.getSelectedIndex());
     }
+    if (mode == Mode.COLUMNS
+        && (selectedTab >= PREVIEW || reviewTabs.getSelectedIndex() == 1)
+        && reviewTabs.getTabCount() > 0) {
+      selectedTab = PREVIEW + reviewTabs.getSelectedIndex();
+    }
     mode = newMode;
     holder.removeAll();
     tabs.removeAll();
+    reviewTabs.removeAll();
     columns.forEach(Container::removeAll);
     if (newMode == Mode.TABS) {
       for (int view = 0; view < views.size(); view++) {
@@ -110,12 +119,24 @@ final class ComposerViewLayout {
       tabs.setSelectedIndex(selectedTab);
       holder.add(tabs, BorderLayout.CENTER);
     } else {
-      for (int view = 0; view < views.size(); view++) {
+      int standalone = views.size() > AI_REVIEW ? PREVIEW : views.size();
+      for (int view = 0; view < standalone; view++) {
         columns.get(view).add(columnTitles.get(view), BorderLayout.NORTH);
         columns.get(view).add(views.get(view), BorderLayout.CENTER);
       }
       trailingSplit.setLeftComponent(columns.get(KEY_IMAGES));
-      trailingSplit.setRightComponent(columns.get(PREVIEW));
+      if (views.size() > AI_REVIEW) {
+        // Share the last column so the reader keeps the full width of all three panes.
+        for (int view = PREVIEW; view <= AI_REVIEW; view++) {
+          reviewTabs.addTab(titles.get(view), views.get(view));
+          reviewTabs.setToolTipTextAt(view - PREVIEW, toolTips[view]);
+          reviewTabs.setEnabledAt(view - PREVIEW, enabled[view]);
+        }
+        reviewTabs.setSelectedIndex(selectedTab == AI_REVIEW ? 1 : 0);
+        trailingSplit.setRightComponent(reviewTabs);
+      } else {
+        trailingSplit.setRightComponent(columns.get(PREVIEW));
+      }
       columnSplit.setLeftComponent(columns.get(COMPOSE));
       columnSplit.setRightComponent(trailingSplit);
       holder.add(columnSplit, BorderLayout.CENTER);
@@ -134,14 +155,17 @@ final class ComposerViewLayout {
     fireVisibilityChanged();
   }
 
-  /** The selected tab, or -1 in columns where every view is shown. */
+  /** The selected tab, or -1 in columns. */
   int selectedView() {
     return mode == Mode.TABS ? tabs.getSelectedIndex() : -1;
   }
 
-  /** Whether the view can currently be seen: always in columns, only the selected tab in tabs. */
+  /** Preview and review share the last column. */
   boolean isVisible(int view) {
-    return mode == Mode.COLUMNS || tabs.getSelectedIndex() == view;
+    if (mode == Mode.TABS) return tabs.getSelectedIndex() == view;
+    return view < PREVIEW
+        || views.size() <= AI_REVIEW
+        || reviewTabs.getSelectedIndex() == view - PREVIEW;
   }
 
   /** Selects the tab, or moves focus into the column. */
@@ -150,6 +174,9 @@ final class ComposerViewLayout {
     if (mode == Mode.TABS) {
       tabs.setSelectedIndex(view);
       return;
+    }
+    if (view >= PREVIEW && reviewTabs.getTabCount() > 0) {
+      reviewTabs.setSelectedIndex(view - PREVIEW);
     }
     firstFocusable(views.get(view)).ifPresent(Component::requestFocusInWindow);
   }
@@ -168,6 +195,8 @@ final class ComposerViewLayout {
     columnTitles.get(view).setToolTipText(tooltip);
     if (mode == Mode.TABS) {
       tabs.setToolTipTextAt(view, tooltip);
+    } else if (view >= PREVIEW && reviewTabs.getTabCount() > 0) {
+      reviewTabs.setToolTipTextAt(view - PREVIEW, tooltip);
     }
   }
 
@@ -183,6 +212,8 @@ final class ComposerViewLayout {
     enabled[view] = viewEnabled;
     if (mode == Mode.TABS) {
       tabs.setEnabledAt(view, viewEnabled);
+    } else if (view >= PREVIEW && reviewTabs.getTabCount() > 0) {
+      reviewTabs.setEnabledAt(view - PREVIEW, viewEnabled);
     }
   }
 

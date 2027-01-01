@@ -49,17 +49,71 @@ final class AstraRead {
       image IDs for each finding. Use an empty findings array if none are supported. Give a concise
       impression grounded in the findings. State uncertainty and limitations including missing
       coverage or inadequate quality. Do not assume history, laterality, contrast or comparisons.
+      In key_images suggest 2–4 distinct high-value images across the entire study, fewer or []
+      when localization is uncertain or redundant. Prioritize different findings, then a useful
+      second plane. Use the one-based finding_number in findings and one of its cited image_ids.
+      Give a short reason and one precise target on that original unrotated PNG. x goes from
+      0 (leftmost column) to 1 (rightmost), y from 0 (top row) to 1 (bottom). Do not guess.
       Do not infer identity, repeat personal identifiers or provide treatment recommendations.
       """;
+
+  enum Mode {
+    STANDARD("Standard"),
+    SENSITIVE("High sensitivity");
+
+    final String label;
+
+    Mode(String label) {
+      this.label = label;
+    }
+
+    @Override
+    public String toString() {
+      return label;
+    }
+  }
+
+  private static final String SENSITIVE =
+      """
+      Include plausible subtle abnormalities supported by visible evidence. Label these "also_check"
+      in review_group and stronger observations "main". State uncertainty and competing explanations.
+      Give one observation per finding. Preserve side, level, measurements and negation. Describe
+      severity only if visible. Never infer severity from confidence, invent findings or fill a quota.
+      Keep uncertain candidates separate from definite conclusions, including in shorthand phrases.
+      """;
+
+  static final class RejectedException extends IOException {
+    final boolean denied;
+
+    RejectedException(int status) {
+      super("OpenAI rejected the request (HTTP " + status + ").");
+      denied = status == 401 || status == 403;
+    }
+  }
+
+  static final class QuotaException extends IOException {
+    QuotaException() {
+      super("OpenAI reported a rate or quota limit. No automatic retry.");
+    }
+  }
 
   private AstraRead() {}
 
   static ObjectNode request(String overview, List<AstraStudy.Frame> frames, boolean inline) {
+    return request(overview, frames, inline, Mode.STANDARD);
+  }
+
+  static ObjectNode request(
+      String overview, List<AstraStudy.Frame> frames, boolean inline, Mode mode) {
     ObjectNode body = JSON.createObjectNode();
     body.put("model", MODEL).put("store", false).put("max_output_tokens", MAX_OUTPUT);
     body.putObject("reasoning").put("effort", "max");
-    boolean lumbar = LumbarShorthand.isLumbar(overview);
-    body.put("instructions", lumbar ? INSTRUCTIONS + LumbarShorthand.INSTRUCTIONS : INSTRUCTIONS);
+    var spine = LumbarShorthand.region(overview);
+    body.put(
+        "instructions",
+        INSTRUCTIONS
+            + (spine != null ? LumbarShorthand.INSTRUCTIONS : "")
+            + (mode == Mode.SENSITIVE ? SENSITIVE : ""));
     var content = body.putArray("input").addObject().put("role", "user").putArray("content");
     content.addObject().put("type", "input_text").put("text", overview);
     for (var frame : frames) {
@@ -82,12 +136,23 @@ final class AstraRead {
                 entry("finding", string),
                 entry("confidence", enumOf(List.of("low", "medium", "high"))),
                 entry("image_ids", arrayOf(string))));
-    if (lumbar) {
-      fields.add(entry("phrases", LumbarShorthand.phraseSchema()));
+    if (mode == Mode.SENSITIVE)
+      fields.add(entry("review_group", enumOf(List.of("main", "also_check"))));
+    if (spine != null) {
+      fields.add(entry("phrases", LumbarShorthand.phraseSchema(spine)));
     }
+    var coordinate = Map.of("type", "number", "minimum", 0, "maximum", 1);
+    var keyImage =
+        object(
+            entry("finding_number", type("integer")),
+            entry("image_id", string),
+            entry("reason", string),
+            entry("x", coordinate),
+            entry("y", coordinate));
     var schema =
         object(
             entry("findings", arrayOf(object(fields))),
+            entry("key_images", arrayOf(keyImage)),
             entry("impression", string),
             entry("limitations", arrayOf(string)));
     body.putObject("text")
@@ -99,7 +164,7 @@ final class AstraRead {
     return body;
   }
 
-  static void send(AstraStudy study, String key, URI endpoint, Clock clock)
+  static double send(AstraStudy study, String key, URI endpoint, Clock clock)
       throws IOException, InterruptedException {
     long start = System.nanoTime();
     HttpRequest http =
@@ -109,7 +174,8 @@ final class AstraRead {
             .header("Authorization", "Bearer " + key)
             .POST(
                 HttpRequest.BodyPublishers.ofByteArray(
-                    JSON.writeValueAsBytes(request(study.overview(), study.frames(), true))))
+                    JSON.writeValueAsBytes(
+                        request(study.overview(), study.frames(), true, study.mode()))))
             .build();
     HttpResponse<String> response;
     try (HttpClient client =
@@ -121,6 +187,9 @@ final class AstraRead {
           e);
     }
     long seconds = Duration.ofNanos(System.nanoTime() - start).toSeconds();
+    if (response.statusCode() == 429) throw new QuotaException();
+    if (List.of(400, 401, 403, 404, 413, 422).contains(response.statusCode()))
+      throw new RejectedException(response.statusCode());
     if (response.statusCode() / 100 != 2) {
       throw new IOException(
           "OpenAI returned HTTP "
@@ -136,6 +205,12 @@ final class AstraRead {
               + ").");
     }
     JsonNode answer = AiPacketSender.openAiAnswer(reply);
+    if (study.mode() == Mode.SENSITIVE) {
+      for (var f : answer.path("findings")) {
+        if (!List.of("main", "also_check").contains(f.path("review_group").asText()))
+          throw new IOException("Missing research group.");
+      }
+    }
     String draft = format(study, answer);
     var usage = reply.path("usage");
     long input = usage.path("input_tokens").asLong(-1);
@@ -155,7 +230,9 @@ final class AstraRead {
     String heading =
         "OpenAI · "
             + MODEL
-            + " (max) · "
+            + " (max)"
+            + (study.mode() == Mode.SENSITIVE ? " / High sensitivity" : "")
+            + " · "
             + when
             + "\nRESEARCH ONLY — unvalidated. Review the source images independently.\n"
             + study.frames().size()
@@ -169,16 +246,20 @@ final class AstraRead {
     var result = JSON.createObjectNode();
     result
         .put("model", MODEL)
+        .put("mode", study.mode().name())
         .put("effort", "max")
         .put("elapsed_seconds", seconds)
         .put("images", study.frames().size())
         .put("excluded_series", study.exclusions().size());
+    result.put("response_id", reply.path("id").asText(""));
     result.set("usage", usage);
     if (input >= 0 && output >= 0) result.put("estimated_uncached_usd", cost(input, output));
     result.set("draft", answer);
-    JSON.writerWithDefaultPrettyPrinter()
-        .writeValue(study.directory().resolve("answer-astra.json").toFile(), result);
+    String saved = JSON.writerWithDefaultPrettyPrinter().writeValueAsString(result);
+    Files.writeString(study.directory().resolve("answer-astra.json"), saved);
+    AstraEvidence.save(study, saved);
     Files.writeString(study.directory().resolve("answer-astra.txt"), heading + draft);
+    return input < 0 || output < 0 ? -1 : cost(input, output);
   }
 
   // Standard uncached equivalent, not a bill. Output already includes reasoning.
@@ -188,14 +269,19 @@ final class AstraRead {
   }
 
   static String format(AstraStudy study, JsonNode answer) throws IOException {
+    Map<String, String> sources =
+        study.frames().stream()
+            .collect(Collectors.toMap(AstraStudy.Frame::id, AstraStudy.Frame::source));
+    return format(sources, study.exclusions(), answer);
+  }
+
+  static String format(Map<String, String> sources, List<String> exclusions, JsonNode answer)
+      throws IOException {
     if (answer == null
         || !answer.path("findings").isArray()
         || !answer.path("limitations").isArray()) {
       throw new IOException("Invalid research draft.");
     }
-    Map<String, String> sources =
-        study.frames().stream()
-            .collect(Collectors.toMap(AstraStudy.Frame::id, AstraStudy.Frame::source));
     StringBuilder text = new StringBuilder("FINDINGS\n");
     if (answer.path("findings").isEmpty()) text.append("No findings returned by the model.\n");
     for (var finding : answer.path("findings")) {
@@ -205,6 +291,7 @@ final class AstraRead {
           || finding.path("image_ids").isEmpty()) {
         throw new IOException("Missing evidence or invalid confidence. Draft withheld.");
       }
+      if ("also_check".equals(finding.path("review_group").asText())) text.append("Also check · ");
       text.append(required(finding.path("location")))
           .append(" — ")
           .append(required(finding.path("finding")))
@@ -223,7 +310,7 @@ final class AstraRead {
         .append("\n\nLIMITATIONS\n")
         .append("Only eligible loaded series were submitted. Completeness is unverified.\n");
     for (var line : answer.path("limitations")) text.append(required(line)).append('\n');
-    for (var line : study.exclusions()) text.append("Excluded ").append(line).append('\n');
+    for (var line : exclusions) text.append("Excluded ").append(line).append('\n');
     return text.toString();
   }
 

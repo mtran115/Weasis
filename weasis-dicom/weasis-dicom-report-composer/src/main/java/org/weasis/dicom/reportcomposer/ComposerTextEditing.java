@@ -99,6 +99,13 @@ final class ComposerTextEditing {
     text.setCaretPosition(text.getDocument().getLength());
   }
 
+  // Keep an approved batch separate from typing immediately before or after it.
+  static void separateUndoStep(JTextComponent text) {
+    if (text.getClientProperty(TypingHistory.class) instanceof TypingHistory history) {
+      history.endGroup();
+    }
+  }
+
   static void forgetHistory(JTextComponent text) {
     if (text.getClientProperty(TypingHistory.class) instanceof TypingHistory history) {
       history.discardAllEdits();

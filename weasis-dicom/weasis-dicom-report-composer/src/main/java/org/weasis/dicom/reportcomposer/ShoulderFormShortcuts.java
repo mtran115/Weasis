@@ -255,7 +255,7 @@ final class ShoulderFormShortcuts implements KeyEventDispatcher {
 
   /** Keyboard rules can be tested separately from the native pointer and window lookup. */
   boolean handleKey(KeyEvent event, Component focus) {
-    if (!form.isEnabled()) return false;
+    if (!form.isEnabled() || AstraReviewPanel.ownsFocus(focus)) return false;
     int key = event.getKeyCode();
     int modifiers = event.getModifiersEx();
     if (focus instanceof JTextComponent) {

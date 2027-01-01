@@ -49,8 +49,14 @@ final class ArrowAnnotationDialog extends JDialog {
   }
 
   static AnnotationResult showDialog(JComponent parent, BufferedImage image) {
+    return showDialog(parent, image, List.of());
+  }
+
+  static AnnotationResult showDialog(
+      JComponent parent, BufferedImage image, List<ArrowPlacement> initial) {
     Window owner = SwingUtilities.getWindowAncestor(parent);
     ArrowAnnotationDialog dialog = new ArrowAnnotationDialog(owner, image);
+    initial.forEach(dialog.arrowCanvas::addPlacement);
     dialog.setLocationRelativeTo(parent);
     ComposerDialogSupport.keepInFront(dialog);
     dialog.setVisible(true);

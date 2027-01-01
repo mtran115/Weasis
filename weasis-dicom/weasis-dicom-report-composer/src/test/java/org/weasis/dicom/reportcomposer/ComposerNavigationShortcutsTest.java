@@ -391,6 +391,24 @@ class ComposerNavigationShortcutsTest {
         });
   }
 
+  @Test
+  void reviewKeepsArrowNavigationWithoutLosingModifiedTabShortcuts() throws Exception {
+    SwingUtilities.invokeAndWait(
+        () -> {
+          Fixture f = new Fixture();
+          var review = new AstraReviewPanel(new ReportInstructionHistory(), () -> {}, read -> {});
+          var list = new javax.swing.JList<>();
+          review.add(list);
+          f.composer.add(review);
+          f.focus.set(list);
+          assertFalse(
+              f.dispatcher.dispatchKeyEvent(f.key(Command.FOCUS_PREVIEW, KeyEvent.KEY_PRESSED)));
+          assertEquals(0, f.activations.get());
+          f.tap(Command.PREVIEW);
+          assertEquals(ComposerViewLayout.PREVIEW, f.views.selectedView());
+        });
+  }
+
   private static class Fixture {
     final JPanel composer = new JPanel();
     final JPanel viewer = new JPanel();

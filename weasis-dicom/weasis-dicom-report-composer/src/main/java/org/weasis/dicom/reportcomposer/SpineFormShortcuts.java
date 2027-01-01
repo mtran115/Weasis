@@ -275,7 +275,7 @@ final class SpineFormShortcuts implements KeyEventDispatcher {
    * Separated from screen/focus lookup so the command and numpad rules can be tested on the EDT.
    */
   boolean handleKey(KeyEvent event, Component focus) {
-    if (!form.isEnabled()) return false;
+    if (!form.isEnabled() || AstraReviewPanel.ownsFocus(focus)) return false;
     int key = event.getKeyCode();
     int modifiers = event.getModifiersEx();
     if (focus instanceof JTextComponent) {

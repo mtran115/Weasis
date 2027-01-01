@@ -47,5 +47,11 @@
       <version>${project.version}</version>
       <scope>provided</scope>
     </dependency>
+    <!-- Viewer2d uses this provided library when its native viewport class is initialized. -->
+    <dependency>
+      <groupId>org.joml</groupId>
+      <artifactId>joml</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 </project>

@@ -43,6 +43,17 @@ final class ArrowRenderer {
     double tailY = placement.tailY() * height;
     double tipX = placement.tipX() * width;
     double tipY = placement.tipY() * height;
+    drawPixels(graphics, width, height, tailX, tailY, tipX, tipY);
+  }
+
+  static void drawPixels(
+      Graphics2D graphics,
+      int width,
+      int height,
+      double tailX,
+      double tailY,
+      double tipX,
+      double tipY) {
     double dx = tipX - tailX;
     double dy = tipY - tailY;
     double distance = Math.hypot(dx, dy);

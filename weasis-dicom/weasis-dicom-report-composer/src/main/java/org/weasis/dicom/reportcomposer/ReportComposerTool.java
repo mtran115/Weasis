@@ -37,6 +37,7 @@ import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.AWTEventListener;
+import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.io.File;
@@ -55,7 +56,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import javax.swing.AbstractAction;
+import javax.swing.Action;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
@@ -81,6 +85,7 @@ import javax.swing.Timer;
 import javax.swing.border.TitledBorder;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import org.dcm4che3.data.Tag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.weasis.core.api.gui.Insertable;
@@ -88,6 +93,8 @@ import org.weasis.core.api.gui.util.AppProperties;
 import org.weasis.core.api.gui.util.GuiExecutor;
 import org.weasis.core.api.gui.util.GuiUtils;
 import org.weasis.core.api.gui.util.ShortcutManager;
+import org.weasis.core.api.media.data.MediaSeries;
+import org.weasis.core.api.media.data.TagW;
 import org.weasis.core.api.service.WProperties;
 import org.weasis.core.api.util.ResourceUtil;
 import org.weasis.core.api.util.ResourceUtil.ActionIcon;
@@ -101,7 +108,12 @@ import org.weasis.core.ui.editor.image.DefaultView2d;
 import org.weasis.core.ui.editor.image.ViewerKeyFallback;
 import org.weasis.core.ui.recorder.InteractionRecorder;
 import org.weasis.dicom.codec.DicomImageElement;
+import org.weasis.dicom.explorer.DicomModel;
+import org.weasis.dicom.explorer.HangingProtocols.OpeningViewer;
+import org.weasis.dicom.explorer.LoadLocalDicom;
 import org.weasis.dicom.explorer.LocalImportDirectory;
+import org.weasis.dicom.explorer.PluginOpeningStrategy;
+import org.weasis.dicom.explorer.main.DicomExplorer;
 import org.weasis.dicom.reportcomposer.ArrowAnnotationDialog.AnnotationResult;
 import org.weasis.dicom.reportcomposer.CasePacketExporter.ExportResult;
 import org.weasis.dicom.reportcomposer.DicomContextReader.Selection;
@@ -179,7 +191,11 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
   private final AtomicBoolean studySynchronizationQueued = new AtomicBoolean();
   private final AtomicBoolean studySynchronizationRequested = new AtomicBoolean();
   private final CasePacketExporter packetExporter = new CasePacketExporter();
+  private static final AstraImageHistory IMAGE_HISTORY = new AstraImageHistory();
   private final ReportInstructionHistory instructionHistory = new ReportInstructionHistory();
+  private final AstraNavigation astraNavigation = new AstraNavigation(this::reviewSelection);
+  private final AstraReviewPanel aiReview =
+      new AstraReviewPanel(instructionHistory, this::scheduleDraftSave, this::applyReview);
   private ComposerViewLayout views;
   private final JScrollPane composeScrollPane = new JScrollPane();
   private final StudyScrollPosition composeScrollPosition =
@@ -228,8 +244,19 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
   private final JLabel outputFolderLabel = new JLabel("No transcription folder selected");
   private final JLabel statusLabel = new JLabel(" ");
   private final JButton exportButton = new JButton("Export Instruction Packet");
-  private final JButton astraButton = new JButton("Astra MRI…");
-  private final Map<String, String> astraJobs = new LinkedHashMap<>();
+  private final Action astraAction =
+      new AbstractAction("Astra MRI…") {
+        @Override
+        public void actionPerformed(ActionEvent event) {
+          prepareAstra();
+        }
+      };
+  private final AstraInboxMonitor inbox = AstraInboxMonitor.SHARED;
+  private final Runnable inboxListener = this::inboxChanged;
+  private final Map<String, ExamTemplate> inboxTemplates = new LinkedHashMap<>();
+  private final AstraQueue astraQueue = AstraQueue.shared(AI_PACKET_ROOT);
+  private final Consumer<AstraQueue.Entry> queueListener = this::queueChanged;
+  private boolean preparingAstra;
   private final JButton aiPacketButton = new JButton("AI Packet (Dry Run)");
   private final JPanel aiReportsPanel = new JPanel(new FlowLayout(FlowLayout.TRAILING, 4, 3));
   private final AiMarks aiMarks = new AiMarks();
@@ -328,6 +355,11 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
   @Override
   public void addNotify() {
     super.addNotify();
+    inbox.listen(inboxListener);
+    inboxListener.run();
+    astraQueue.listen(queueListener);
+    refreshAstraButton();
+    refreshAiReports();
     navigationShortcuts.install();
     markingMode.install();
     chordMode.install();
@@ -346,6 +378,8 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
 
   @Override
   public void removeNotify() {
+    inbox.remove(inboxListener);
+    astraQueue.remove(queueListener);
     cancelKeyImagePreview();
     formHud.setModel(null);
     navigationShortcuts.uninstall();
@@ -583,10 +617,13 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     setLayout(new BorderLayout(0, 6));
     setBorder(GuiUtils.getEmptyBorder(8, 8, 8, 8));
     add(buildCaseHeader(), BorderLayout.NORTH);
+    aiReview.navigation(astraNavigation);
+    aiReview.localActions(this::openDicomFolder, astraAction);
+    aiReview.worklistAction(this::showWorklist, this::matchesLoadedRead);
     views =
         new ComposerViewLayout(
-            List.of("Compose", "Key Images", "Preview"),
-            List.of(buildComposeTab(), buildKeyImageTab(), buildPreviewTab()));
+            List.of("Compose", "Key Images", "Preview", "AI Review"),
+            List.of(buildComposeTab(), buildKeyImageTab(), buildPreviewTab(), aiReview));
     views.setMode(savedViewLayout());
     updateViewLayoutButton();
     navigationShortcuts =
@@ -615,6 +652,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     views.addVisibilityListener(
         () -> {
           cancelKeyImagePreview();
+          if (!views.isVisible(ComposerViewLayout.AI_REVIEW)) aiReview.clearEvidence();
           boolean composeVisible = views.isVisible(ComposerViewLayout.COMPOSE);
           composeScrollPosition.setComposeSelected(composeVisible);
           shortcutHelp.setVisible(
@@ -782,8 +820,8 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     viewLayoutButton.setText(columns ? "Tabs" : "Side by Side");
     viewLayoutButton.setToolTipText(
         columns
-            ? "Show Compose, Key Images and Preview as tabs"
-            : "Show Compose, Key Images and Preview side by side (best popped out on a wide"
+            ? "Show Compose, Key Images, Preview and AI Review as tabs"
+            : "Show Compose, Key Images and Preview / AI Review side by side (best popped out on a wide"
                 + " monitor)");
   }
 
@@ -1206,6 +1244,9 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
 
   /** The chords of the structured form on screen, if it has any. */
   private ChordGrammar visibleChordGrammar() {
+    Component focus =
+        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    if (AstraReviewPanel.ownsFocus(focus)) return null;
     if (shoulderForm.isVisible()) {
       return chordGrammars.computeIfAbsent(
           shoulderForm, form -> new ShoulderChordEngine(shoulderForm));
@@ -1294,11 +1335,13 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
         "Write the labelled images and request a vision model would receive to a local folder."
             + " Nothing is sent.");
     aiPacketButton.addActionListener(event -> exportAiPacket());
-    astraButton.setToolTipText(
+    astraAction.putValue(
+        Action.SHORT_DESCRIPTION,
         "Review native MRI slices locally before an optional blinded research request.");
-    astraButton.addActionListener(event -> prepareAstra());
+    refreshAstraButton();
     controls.add(
-        GuiUtils.getFlowLayoutPanel(FlowLayout.TRAILING, 4, 3, astraButton, aiPacketButton));
+        GuiUtils.getFlowLayoutPanel(
+            FlowLayout.TRAILING, 4, 3, new JButton(astraAction), aiPacketButton));
     aiReportsPanel.setVisible(false);
     controls.add(aiReportsPanel);
     markingButton.setFocusable(false);
@@ -1341,6 +1384,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
       return;
     }
     ExamTemplate exam = selectedExamTemplate();
+    aiReview.template(exam);
     reportQuickPhrases.setContext(exam, activeStudyKey);
     lumbarLevels.setContext(
         exam,
@@ -1672,6 +1716,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
             recorderDisposed = true;
             caseRecorder.close();
             reportQuickPhrases.close();
+            aiReview.study(null, null, null);
             lumbarLevels.close();
           }
         });
@@ -1704,6 +1749,8 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     state.put("structuredFormMode", structuredFormMode);
     state.put("editingFindingId", editingFindingId == null ? "" : editingFindingId);
     state.put("pendingGenericInput", pendingGenericInput);
+    ObjectNode reviews = aiReview.state();
+    if (!reviews.isEmpty()) state.set("astraReviews", reviews);
     return state;
   }
 
@@ -1798,12 +1845,13 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
       warnLater(CAPTURE_DISCARDED_MESSAGE);
     }
     activeStudyKey = key;
-    refreshAstraButton();
     readTimer.selectStudy(key);
     lumbarLevels.clear();
     activeStudyContext = context;
     long generation = ++studyLoadGeneration;
     currentDraft = null;
+    refreshAstraButton();
+    aiReview.study(null, null, null);
     composeScrollPosition.selectStudy(key);
     updateCaseHeader(context);
     refreshAll();
@@ -1890,6 +1938,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     try {
       setComposerInputEnabled(true);
       currentDraft = draft;
+      refreshAstraButton();
       draft.updateContext(context);
       editingFindingId = null;
       pendingGenericInput = false;
@@ -1909,13 +1958,21 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
           draftExamTemplates.computeIfAbsent(
               context.draftKey(),
               ignored ->
-                  MriFindingCatalog.inferExam(context.examTitle())
-                      .orElse(MriFindingCatalog.defaultExam()));
+                  inboxTemplates.getOrDefault(
+                      AiReports.hash(context.draftKey()),
+                      MriFindingCatalog.inferExam(context.examTitle())
+                          .orElse(MriFindingCatalog.defaultExam())));
       selectExamTemplate(template);
       saveFindingButton.setText("Add");
       saveFindingButton.setIcon(ResourceUtil.getIcon(ActionIcon.PLUS));
       cancelEditButton.setVisible(false);
-      restoreEditorState(draftEditorStates.get(context.draftKey()));
+      JsonNode editorState = draftEditorStates.get(context.draftKey());
+      restoreEditorState(editorState);
+      aiReview.study(
+          context.draftKey(),
+          template,
+          editorState == null ? null : editorState.path("astraReviews"));
+      refreshAiReports();
       refreshAll();
       // Undo must not reach back into the previous study's text.
       ComposerTextEditing.forgetHistoryWithin(this);
@@ -1953,6 +2010,8 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
   }
 
   private void suspendComposerInput(Component component) {
+    if (component == aiReview)
+      return; // Folder and worklist controls also work without an active study.
     suspendedInputs.put(component, component.isEnabled());
     component.setEnabled(false);
     if (component instanceof java.awt.Container container) {
@@ -2769,6 +2828,7 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
                 ? null
                 : packetExporter.export(packet, TranscriptionDestination.prepare(destination));
         instructionHistory.record(historyExam, packet.reportInstructions());
+        if (exported != null) IMAGE_HISTORY.record(historyExam, packet);
         boolean recorded;
         try {
           caseRecorder.complete(completion).get();
@@ -2856,97 +2916,400 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
 
   private record ExportCompletion(ExportResult exported, boolean recorded) {}
 
+  private void openDicomFolder() {
+    var initial = activeSelection().flatMap(s -> LocalImportDirectory.find(s.canvas().getSeries()));
+    var chooser = new SystemFileChooser(initial.map(Path::toString).orElse(""));
+    chooser.setDialogTitle("Open local DICOM folder");
+    chooser.setFileSelectionMode(SystemFileChooser.DIRECTORIES_ONLY);
+    chooser.setMultiSelectionEnabled(false);
+    if (chooser.showOpenDialog(this) != SystemFileChooser.APPROVE_OPTION || recorderDisposed)
+      return;
+    File folder = chooser.getSelectedFile();
+    if (folder == null) return;
+    var explorer = GuiUtils.getUICore().getExplorerPlugin(DicomExplorer.NAME);
+    if (explorer == null
+        || !(explorer.getDataExplorerModel() instanceof DicomModel model)
+        || !folder.isDirectory()
+        || !folder.canRead()) {
+      showWarning("Check that DICOM Explorer is available and the folder is readable.");
+      return;
+    }
+    persistCurrentDraft();
+    // The regular replace-all import clears the explorer. Add this folder to the current session.
+    var task =
+        new LoadLocalDicom(
+            new File[] {folder},
+            true,
+            model,
+            new PluginOpeningStrategy(OpeningViewer.ALL_PATIENTS, false),
+            false);
+    DicomModel.LOADING_EXECUTOR.execute(task);
+  }
+
+  private void showWorklist() {
+    AstraWorklistPanel.show(
+        this,
+        inbox,
+        astraQueue,
+        activeStudyKey,
+        new AstraWorklistPanel.Actions() {
+          @Override
+          public void load(
+              AstraInbox.Import staged, Consumer<Boolean> finished, AstraQueue.Entry read) {
+            openInboxStudy(staged, finished, read, false);
+          }
+
+          @Override
+          public void loadQuietly(AstraInbox.Import staged, Consumer<Boolean> finished) {
+            openInboxStudy(staged, finished, null, true);
+          }
+
+          @Override
+          public void batch(Component parent, List<AstraInbox.Study> imported) {
+            if (preparingAstra || recorderDisposed) {
+              JOptionPane.showMessageDialog(
+                  parent, "Finish the current preview before preparing a batch.");
+              return;
+            }
+            var targets = batchTargets();
+            if (!imported.isEmpty()) {
+              targets = AstraBatch.importedTargets(targets, imported);
+              if (targets.size() != imported.size()) {
+                JOptionPane.showMessageDialog(
+                    parent,
+                    (imported.size() - targets.size())
+                        + " imported studies could not be matched uniquely or have active requests. Check the worklist.");
+                if (targets.isEmpty()) return;
+              }
+            }
+            if (targets.isEmpty()) {
+              JOptionPane.showMessageDialog(
+                  parent,
+                  "Import the MRI studies into Weasis first. Check for incomplete folders, duplicate studies or active requests.");
+              return;
+            }
+            AstraBatchPanel.show(
+                parent,
+                new AstraBatch(AI_PACKET_ROOT, IMAGE_HISTORY, astraQueue),
+                targets,
+                aiReview.mode(),
+                astraQueue,
+                ReportComposerTool.this::openAiPacketFolder,
+                !imported.isEmpty());
+          }
+
+          @Override
+          public java.util.Set<String> loadedStudies() {
+            return StudyStepper.loadedResearchStudies();
+          }
+
+          @Override
+          public void open(String hash, AstraQueue.Entry read) {
+            openWorklistStudy(hash, read);
+          }
+        });
+  }
+
+  private void openInboxStudy(
+      AstraInbox.Import staged, Consumer<Boolean> finished, AstraQueue.Entry read, boolean quiet) {
+    var explorer = GuiUtils.getUICore().getExplorerPlugin(DicomExplorer.NAME);
+    if (recorderDisposed
+        || explorer == null
+        || !(explorer.getDataExplorerModel() instanceof DicomModel model)) {
+      Thread.startVirtualThread(() -> AiPacketExporter.deleteRecursively(staged.folder()));
+      finished.accept(false);
+      if (!quiet) showWarning("DICOM Explorer is unavailable.");
+      return;
+    }
+    if (!quiet) persistCurrentDraft();
+    inboxTemplates.put(staged.study().hash(), staged.study().exam());
+    var task =
+        new LoadLocalDicom(
+            new File[] {staged.folder().toFile()},
+            true,
+            model,
+            new PluginOpeningStrategy(
+                quiet ? OpeningViewer.NONE : OpeningViewer.ALL_PATIENTS, false),
+            false) {
+          @Override
+          protected void done() {
+            boolean loaded = false;
+            try {
+              super.done();
+              loaded =
+                  !isCancelled()
+                      && Boolean.TRUE.equals(get())
+                      && errors.get() == 0
+                      && unsupported.get() == 0
+                      && matchesInboxStudy(model, staged);
+            } catch (InterruptedException interrupted) {
+              Thread.currentThread().interrupt();
+            } catch (ExecutionException | RuntimeException unavailable) {
+              // Do not include paths or patient information in local intake errors.
+            }
+            finished.accept(loaded);
+            if (!quiet && !recorderDisposed) {
+              if (!loaded)
+                showWarning(
+                    "Could not verify the imported MRI against the inbox. Check the original folder and study before proceeding.");
+              else {
+                statusLabel.setText("MRI imported · Check exam and coverage in Weasis.");
+                if (read != null) aiReview.selectRead(read);
+              }
+            }
+          }
+        };
+    task.setImportDirectory(staged.origin());
+    DicomModel.LOADING_EXECUTOR.execute(task);
+  }
+
+  static boolean matchesInboxStudy(DicomModel model, AstraInbox.Import staged) {
+    var matches = new ArrayList<org.weasis.core.api.media.data.MediaSeriesGroup>();
+    synchronized (model) {
+      for (var patient :
+          model.getChildren(org.weasis.core.api.media.data.MediaSeriesGroupNode.rootNode)) {
+        for (var study : model.getChildren(patient)) {
+          String uid = SourceDicomMetadata.text(Tag.StudyInstanceUID, study);
+          if (!uid.isBlank() && AiReports.hash(uid).equals(staged.study().hash()))
+            matches.add(study);
+        }
+      }
+    }
+    if (matches.size() != 1) return false;
+    var actual = new LinkedHashMap<String, Integer>();
+    for (var series : SequenceStepper.imageSeries(model, matches.getFirst())) {
+      for (var image : series.copyOfMedias(null, null)) {
+        if (!AstraStudy.mrStorage(SourceDicomMetadata.text(Tag.SOPClassUID, image, series)))
+          continue;
+        actual.merge(
+            AiReports.hash(SourceDicomMetadata.text(Tag.SOPInstanceUID, image)), 1, Integer::sum);
+      }
+    }
+    return actual.equals(staged.framesBySop());
+  }
+
+  private void openWorklistStudy(String hash, AstraQueue.Entry entry) {
+    persistCurrentDraft();
+    if ((activeStudyKey == null || !AiReports.hash(activeStudyKey).equals(hash))
+        && !SequenceStepper.openResearchStudy(hash)) {
+      showWarning("No unique study is available. Reopen the original DICOM folder.");
+      return;
+    }
+    aiReview.selectRead(entry);
+    views.show(ComposerViewLayout.AI_REVIEW);
+  }
+
+  private void queueChanged(AstraQueue.Entry entry) {
+    if (recorderDisposed) return;
+    refreshAstraButton();
+    if (entry == null || !entry.matches(activeStudyKey)) return;
+    if (entry.state() == AstraQueue.State.READY) refreshAiReports();
+    if (entry.state() == AstraQueue.State.NO_KEY) showKeyHelp(AiProvider.OPENAI);
+    if (entry.state() == AstraQueue.State.DENIED) {
+      showWarning(
+          "OpenAI denied access. Check the API key and model permissions before resuming the queue.");
+    }
+    statusLabel.setText("Astra research · " + entry.state().label);
+  }
+
+  private void inboxChanged() {
+    if (inbox.needsCheck(activeStudyKey)) aiReview.invalidateEvidence();
+    refreshAstraButton();
+  }
+
   private void refreshAstraButton() {
-    String state = astraJobs.get(activeStudyKey);
-    astraButton.setEnabled(state == null && astraJobs.size() < 2);
-    astraButton.setText(
-        state != null ? state : astraJobs.size() >= 2 ? "Astra busy (2)" : "Astra MRI…");
+    var active = astraQueue.active(activeStudyKey);
+    boolean pending = inbox.needsCheck(activeStudyKey);
+    astraAction.setEnabled(currentDraft != null && !preparingAstra && active == null && !pending);
+    astraAction.putValue(
+        Action.NAME,
+        preparingAstra
+            ? "Preparing MRI…"
+            : active != null ? active.state().label : pending ? "Check worklist" : "Astra MRI…");
+    var view = astraQueue.view();
+    var rows = AstraWorklist.rows(inbox.view(), view, inbox::missing);
+    var latest =
+        rows.stream()
+            .filter(r -> r.latest() != null && r.latest().matches(activeStudyKey))
+            .findFirst();
+    long queued = view.entries().stream().filter(e -> e.state().active()).count();
+    aiReview.queueStatus(
+        view.error() != null
+            ? view.error()
+            : (view.paused() ? "Queue paused" : "Research queue")
+                + " · "
+                + queued
+                + " active · "
+                + rows.stream().filter(AstraWorklist.Row::ready).count()
+                + " to review"
+                + (inbox.root() == null ? "" : " · " + inbox.ready() + " to import")
+                + latest
+                    .map(
+                        r ->
+                            "\nThis study · "
+                                + r.latest().job().mode().label
+                                + " · "
+                                + r.status(r.latest()))
+                    .orElse(""));
   }
 
   private void prepareAstra() {
+    if (inbox.needsCheck(activeStudyKey)) {
+      showWarning("Check this study in the worklist before preparing a read.");
+      return;
+    }
     Optional<Selection> selection = activeSelection();
     if (selection.isEmpty()
+        || currentDraft == null
         || activeStudyKey == null
-        || !activeStudyKey.equals(selection.get().context().draftKey())) {
+        || !activeStudyKey.equals(selection.get().context().studyInstanceUid())) {
       showWarning("Select a loaded MRI study first.");
       return;
     }
-    var collected =
-        AiPacketSources.research(selection.get().canvas().getSeries(), selectedExamTemplate());
+    var anchor = selection.get().canvas().getSeries();
+    var exam = selectedExamTemplate();
+    var mode = aiReview.mode();
+    var collected = AiPacketSources.research(anchor, exam);
     if (collected.isEmpty()) {
       showWarning("No loaded MRI images were found.");
       return;
     }
     String studyKey = activeStudyKey;
-    astraJobs.put(studyKey, "Preparing MRI…");
+    preparingAstra = true;
     refreshAstraButton();
     new SwingWorker<AstraStudy, Void>() {
       @Override
       protected AstraStudy doInBackground() throws IOException {
-        return AstraStudy.prepare(collected.get(), AI_PACKET_ROOT, Clock.systemDefaultZone());
+        return AstraStudy.prepare(
+            collected.get(),
+            AI_PACKET_ROOT,
+            Clock.systemDefaultZone(),
+            studyKey,
+            mode,
+            IMAGE_HISTORY.preferences(exam, studyKey));
       }
 
       @Override
       protected void done() {
-        astraJobs.remove(studyKey);
-        refreshAstraButton();
         try {
           AstraStudy study = get();
-          if (!studyKey.equals(activeStudyKey)) return;
+          if (!sameStudy(studyKey, exam)) return;
           statusLabel.setText("Astra packet saved locally. Nothing sent.");
-          if (AstraPreview.confirm(
-                  ReportComposerTool.this, study, ReportComposerTool.this::openAiPacketFolder)
-              && studyKey.equals(activeStudyKey)) {
-            sendAstra(studyKey, study);
+          var approval = study.approval(studyKey);
+          var previous = astraQueue.prior(approval);
+          if (!AstraPreview.confirm(
+              ReportComposerTool.this,
+              study,
+              ReportComposerTool.this::openAiPacketFolder,
+              previous,
+              astraQueue.view())) return;
+          if (!sameStudy(studyKey, exam)) {
+            showWarning("Study or template changed. Nothing queued.");
+            return;
           }
+          // Capture the original series, not the selected canvas or the SwingWorker's pixel
+          // buffers.
+          enqueueAstra(approval, previous, anchor, exam);
         } catch (InterruptedException error) {
           Thread.currentThread().interrupt();
         } catch (ExecutionException error) {
           showWarning("Astra preparation failed. " + error.getCause().getMessage());
+        } catch (IOException unavailable) {
+          showWarning(unavailable.getMessage());
+        } finally {
+          preparingAstra = false;
+          refreshAstraButton();
         }
       }
     }.execute();
   }
 
-  private void sendAstra(String studyKey, AstraStudy study) {
-    astraJobs.put(studyKey, "Astra reading…");
-    refreshAstraButton();
-    statusLabel.setText("Astra research in progress. You can switch studies.");
-    new SwingWorker<Boolean, Void>() {
-      @Override
-      protected Boolean doInBackground() throws IOException, InterruptedException {
-        AiProvider provider = AiProvider.OPENAI;
-        Optional<String> key = provider.apiKey();
-        if (key.isEmpty()) return false;
-        AiReports.link(AI_PACKET_ROOT, studyKey, study.directory());
-        AstraRead.send(study, key.get(), provider.endpoint(), Clock.systemDefaultZone());
-        return true;
-      }
+  private boolean sameStudy(String studyKey, ExamTemplate exam) {
+    return !recorderDisposed
+        && !inbox.needsCheck(studyKey)
+        && currentDraft != null
+        && studyKey.equals(activeStudyKey)
+        && selectedExamTemplate() == exam
+        && activeSelection()
+            .filter(s -> studyKey.equals(s.context().studyInstanceUid()))
+            .isPresent();
+  }
 
-      @Override
-      protected void done() {
-        astraJobs.remove(studyKey);
-        refreshAstraButton();
-        try {
-          if (!get()) {
-            if (studyKey.equals(activeStudyKey)) statusLabel.setText("No API key. Nothing sent.");
-            showKeyHelp(AiProvider.OPENAI);
-          } else if (studyKey.equals(activeStudyKey)) {
-            refreshAiReports();
-            statusLabel.setText("Astra draft ready in AI reports.");
-          }
-        } catch (InterruptedException error) {
-          Thread.currentThread().interrupt();
-        } catch (ExecutionException error) {
-          if (studyKey.equals(activeStudyKey)) statusLabel.setText("Astra request failed.");
-          showWarning(
-              "Astra research failed for "
-                  + study.directory().getFileName()
-                  + ". "
-                  + error.getCause().getMessage());
-        }
-      }
-    }.execute();
+  // A batch can include loaded exams that have never been selected in this Composer window.
+  private List<AstraBatch.Target> batchTargets() {
+    var targets = new ArrayList<AstraBatch.Target>();
+    var explorer = GuiUtils.getUICore().getExplorerPlugin(DicomExplorer.NAME);
+    if (!(explorer instanceof DicomExplorer dicom)) return List.of();
+    var model = dicom.getDataExplorerModel();
+    StudyStepper.uniqueStudies()
+        .forEach(
+            (hash, study) -> {
+              String key = SourceDicomMetadata.text(Tag.StudyInstanceUID, study);
+              String version = inbox.batchVersion(key);
+              if (version == null || astraQueue.active(key) != null) return;
+              var series = SequenceStepper.imageSeries(model, study);
+              var mr =
+                  series.stream()
+                      .filter(
+                          s -> {
+                            var first = s.getMedia(MediaSeries.MEDIA_POSITION.FIRST, null, null);
+                            return AstraStudy.mrStorage(
+                                SourceDicomMetadata.text(Tag.SOPClassUID, first, s));
+                          })
+                      .toList();
+              if (mr.isEmpty()) return;
+              var exam =
+                  draftExamTemplates.getOrDefault(
+                      key,
+                      inboxTemplates.getOrDefault(
+                          hash, SequenceStepper.examOf(study).orElse(ExamTemplate.GENERAL)));
+              var anchor = mr.getFirst();
+              targets.add(
+                  new AstraBatch.Target(
+                      key,
+                      exam,
+                      version,
+                      mr.stream().mapToInt(s -> s.size(null)).sum(),
+                      () -> {
+                        if (StudyStepper.uniqueStudies().get(hash) != study
+                            || !version.equals(inbox.batchVersion(key))) return null;
+                        return loadedAstraSource(key, exam, anchor, version);
+                      }));
+            });
+    return targets;
+  }
+
+  private AiPacketSources.Collected loadedAstraSource(
+      String key, ExamTemplate exam, MediaSeries<?> anchor, String version) {
+    if (recorderDisposed
+        || inbox.needsCheck(key)
+        || !version.equals(inbox.importedVersion(key))
+        || draftExamTemplates.getOrDefault(key, exam) != exam
+        || !(anchor.getTagValue(TagW.ExplorerModel) instanceof DicomModel model)) return null;
+    var study = model.getParent(anchor, DicomModel.study);
+    if (study == null || !key.equals(SourceDicomMetadata.text(Tag.StudyInstanceUID, study, anchor)))
+      return null;
+    return AiPacketSources.research(anchor, exam).orElse(null);
+  }
+
+  private void enqueueAstra(
+      AstraStudy.Approval approval,
+      AstraQueue.Entry previous,
+      MediaSeries<?> anchor,
+      ExamTemplate exam)
+      throws IOException {
+    String key = approval.studyKey();
+    String version = inbox.importedVersion(key);
+    astraQueue.enqueue(
+        approval,
+        previous,
+        () ->
+            AstraBatch.onEdt(
+                () ->
+                    draftExamTemplates.get(key) == exam
+                        ? loadedAstraSource(key, exam, anchor, version)
+                        : null),
+        version);
   }
 
   private void exportAiPacket() {
@@ -3181,7 +3544,9 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
   // One button per saved AI answer for the current study, newest first; older ones go in More….
   private void refreshAiReports() {
     aiReportsPanel.removeAll();
-    List<AiReports.Report> reports = AiReports.forStudy(AI_PACKET_ROOT, activeStudyKey);
+    List<AiReports.Report> reports =
+        currentDraft == null ? List.of() : AiReports.forStudy(AI_PACKET_ROOT, activeStudyKey);
+    aiReview.reports(reports);
     LocalDate today = LocalDate.now();
     if (!reports.isEmpty()) {
       aiReportsPanel.add(new JLabel("AI reports:"));
@@ -3216,9 +3581,87 @@ public class ReportComposerTool extends PluginTool implements SeriesViewerListen
     return button;
   }
 
+  private Selection reviewSelection(AstraReview read) {
+    if (!views.isVisible(ComposerViewLayout.AI_REVIEW) || !canApply(read, currentDraft))
+      return null;
+    return activeSelection().orElse(null);
+  }
+
+  private boolean canApply(AstraReview read, ReportDraft draft) {
+    return draft != null
+        && draft == currentDraft
+        && !exportInProgress
+        && !recorderDisposed
+        && aiReview.showing(read)
+        && read.studyKey().equals(draft.context().draftKey())
+        && matchesLoadedRead(read);
+  }
+
+  private boolean matchesLoadedRead(AstraReview read) {
+    return !recorderDisposed
+        && !inbox.needsCheck(read.studyKey())
+        && activeSelection()
+            .filter(s -> read.studyKey().equals(s.context().studyInstanceUid()))
+            .flatMap(s -> AiPacketSources.research(s.canvas().getSeries(), read.exam()))
+            .filter(
+                s ->
+                    astraQueue.matchesInventory(
+                        read, AstraStudy.inventory(s), inbox.importedVersion(read.studyKey())))
+            .isPresent()
+        && read.stillCurrent(AI_PACKET_ROOT, activeStudyKey, selectedExamTemplate());
+  }
+
+  private void applyReview(AstraReview read) {
+    ReportDraft draft = currentDraft;
+    if (!canApply(read, draft)) {
+      showWarning(
+          "Check the study, template and loaded series. The saved read may be out of date. Nothing was added.");
+      return;
+    }
+    savePendingStructuredFindings();
+    AstraReview.Merge proposed = read.preview(draft.snapshot());
+    if (proposed.addition().isEmpty() && proposed.images().isEmpty()) {
+      showWarning("All accepted lines are already present. No instructions changed.");
+      return;
+    }
+    if (!AstraReviewPanel.confirm(this, read, proposed)) return;
+    // A modal dialog runs a nested event loop. Recheck the viewport, draft and saved files.
+    if (!canApply(read, draft) || !proposed.equals(read.preview(draft.snapshot()))) {
+      showWarning("The study, draft or read changed during review. Nothing was applied.");
+      return;
+    }
+    if (!read.acceptedEvidencePresent()) {
+      showWarning(
+          "Saved evidence changed or is missing. Check the original study. Nothing was added.");
+      return;
+    }
+    List<KeyImageCapture> images;
+    try {
+      images = astraNavigation.captures(read);
+    } catch (IOException | RuntimeException unavailable) {
+      showWarning("A kept frame could not be verified. Recheck or skip it. Nothing was added.");
+      return;
+    }
+    proposed.appendTo(reportInstructions);
+    images.forEach(draft::addKeyImage);
+    aiReview.applied();
+    if (!images.isEmpty()) {
+      refreshAll();
+      keyImageList.setSelectedValue(images.getFirst(), true);
+      persistCurrentDraft();
+    }
+    views.show(ComposerViewLayout.COMPOSE);
+    ComposerTextEditing.edit(reportInstructions);
+    statusLabel.setText(
+        images.isEmpty()
+            ? "Reviewed wording added to instructions. Export is separate."
+            : "Reviewed items added. See Key Images to edit captions or remove images.");
+  }
+
   private void showAiReport(AiReports.Report report) {
     try {
       String full = Files.readString(report.file());
+      if (AstraReview.supported(report)) aiReview.revealed(null);
       var review = LumbarReview.load(report, instructionHistory);
       if (review.isEmpty()) {
         showAiAnswer(full, report.packet());

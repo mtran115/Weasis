@@ -637,10 +637,20 @@ final class AiPacketExporter {
     try (Stream<Path> children = Files.list(root)) {
       for (Path child : children.toList()) {
         String name = child.getFileName().toString();
+        if (name.startsWith("." + PREFIX)
+            && name.endsWith(".frames.json")
+            && Files.isRegularFile(child)
+            && !Files.exists(
+                root.resolve(name.substring(1, name.length() - ".frames.json".length())))) {
+          Files.deleteIfExists(child);
+        }
         if ((name.startsWith(PREFIX) || name.startsWith("." + PREFIX))
             && Files.isDirectory(child)
             && Files.getLastModifiedTime(child).toInstant().isBefore(cutoff)) {
           deleteRecursively(child);
+          if (!name.startsWith(".") && !Files.exists(child)) {
+            Files.deleteIfExists(root.resolve("." + name + ".frames.json"));
+          }
         }
       }
     } catch (IOException ignored) {

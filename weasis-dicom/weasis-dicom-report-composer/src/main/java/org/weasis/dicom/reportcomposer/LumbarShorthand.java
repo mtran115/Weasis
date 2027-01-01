@@ -16,6 +16,7 @@ import static org.weasis.dicom.reportcomposer.AiSchema.object;
 import static org.weasis.dicom.reportcomposer.AiSchema.type;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -33,7 +34,7 @@ final class LumbarShorthand {
   static final String INSTRUCTIONS =
       """
 
-      For each lumbar finding also return phrases for a separate transcription view. Keep the
+      For each spine finding also return phrases for a separate transcription view. Keep the
       detailed finding, uncertainty, grades, limitations and citations complete as above.
       In phrases, give one concise positive observation per entry, with a single level and
       no level prefix in the text. Use general for non-level findings or ambiguous localization.
@@ -45,7 +46,14 @@ final class LumbarShorthand {
       """;
 
   private static final String GENERAL = "general";
-  private static final List<String> LEVELS = SpineRegion.LUMBAR.levels();
+
+  static SpineRegion region(String overview) {
+    for (SpineRegion region : SpineRegion.values()) {
+      if (overview.startsWith(region.examTemplate() + " • ")) return region;
+    }
+    return null;
+  }
+
   private static final Pattern UNCERTAINTY =
       Pattern.compile(
           "(?i)\\b(possible|possibly|suspect(?:ed)?|may|might|suggests?|questionable|uncertain|equivocal|cannot exclude|likely|probable)\\b");
@@ -53,7 +61,7 @@ final class LumbarShorthand {
       Pattern.compile(
           "(?i)transitional|sacrali[sz]|lumbari[sz]|numbering|enumeration|provisional|level designation");
   private static final Pattern LEVEL =
-      Pattern.compile("(?i)\\b(T12|L[1-5])\\s*[-–—]\\s*([LS]?\\d)\\b");
+      Pattern.compile("(?i)\\b([CTL]\\d{1,2})\\s*[-–—]\\s*([CTLS]?\\d{1,2})\\b");
   private static final String GRADE_VALUE =
       "grade[- ]*(?:[1-4]|iv|i{1,3})(?: *[-–/] *(?:[1-4]|iv|i{1,3}))?";
   private static final Pattern GRADE =
@@ -83,8 +91,8 @@ final class LumbarShorthand {
     return overview.startsWith(ExamTemplate.LUMBAR_SPINE + " • ");
   }
 
-  static Map<String, Object> phraseSchema() {
-    List<String> choices = new ArrayList<>(LEVELS);
+  static Map<String, Object> phraseSchema(SpineRegion region) {
+    List<String> choices = new ArrayList<>(region.levels());
     choices.add(GENERAL);
     return arrayOf(object(entry("level", enumOf(choices)), entry("text", type("string"))));
   }
@@ -134,6 +142,10 @@ final class LumbarShorthand {
 
   record Draft(String text, boolean checkNumbering, boolean legacy, List<Integer> review) {}
 
+  static boolean checkNumbering(JsonNode answer) {
+    return NUMBERING.matcher(answer.toString()).find();
+  }
+
   static String numberingNote(JsonNode answer) {
     for (JsonNode limitation : answer.path("limitations")) {
       if (NUMBERING.matcher(limitation.asText()).find()) return limitation.asText();
@@ -142,14 +154,51 @@ final class LumbarShorthand {
   }
 
   static Draft format(JsonNode answer, Style style) {
+    return format(answer, style, false, SpineRegion.LUMBAR);
+  }
+
+  // Review each structured phrase separately. If shortening might lose a qualification or
+  // contradict the source level, fall back to the complete finding for manual editing.
+  static List<String> reviewPhrases(JsonNode finding, Style style, SpineRegion region) {
+    if (UNCERTAINTY.matcher(finding.path("finding").asText()).find()) return List.of();
+    var one = JsonNodeFactory.instance.objectNode();
+    one.putArray("findings").add(finding);
+    Draft draft = format(one, style, true, region);
+    if (!draft.legacy() && !draft.review().isEmpty()) return List.of();
+    return draft.text().lines().toList();
+  }
+
+  private static Draft format(JsonNode answer, Style style, boolean separate, SpineRegion region) {
     Map<String, Set<String>> lines = new LinkedHashMap<>();
     lines.put(GENERAL, new LinkedHashSet<>());
-    LEVELS.forEach(level -> lines.put(level, new LinkedHashSet<>()));
+    region.levels().forEach(level -> lines.put(level, new LinkedHashSet<>()));
     boolean legacy = false;
     List<Integer> review = new ArrayList<>();
     int index = 0;
     for (var finding : answer.path("findings")) {
       index++;
+      // Subtle candidates require an individual decision in AI Review. Do not merge their
+      // abbreviated wording into the alternate lumbar transcription preview.
+      if ("also_check".equals(finding.path("review_group").asText())) {
+        review.add(index);
+        continue;
+      }
+      // The scratch view has no row decisions. Flag overview conversions for comparison.
+      if (!separate) {
+        var overview =
+            SpineTranscription.overview(
+                region,
+                finding.path("location").asText("").strip(),
+                finding.path("finding").asText("").strip(),
+                finding.path("confidence").asText(),
+                false);
+        if (overview != null) {
+          lines.get(GENERAL).add(overview.text());
+          review.add(index);
+          legacy |= !finding.path("phrases").isArray();
+          continue;
+        }
+      }
       if (!finding.path("phrases").isArray()) {
         legacy = true;
         legacyPhrases(finding, lines, style);
@@ -179,24 +228,19 @@ final class LumbarShorthand {
     List<String> output = new ArrayList<>();
     lines.forEach(
         (level, phrases) -> {
-          if (!phrases.isEmpty())
-            output.add(
-                (level.equals(GENERAL) ? "" : level + ": ")
-                    + String.join(
-                        " ",
-                        phrases.stream()
-                            .sorted(Comparator.comparingInt(LumbarShorthand::order))
-                            .toList()));
+          if (phrases.isEmpty()) return;
+          String prefix = level.equals(GENERAL) ? "" : level + ": ";
+          var sorted =
+              phrases.stream().sorted(Comparator.comparingInt(LumbarShorthand::order)).toList();
+          if (separate) sorted.forEach(text -> output.add(prefix + text));
+          else output.add(prefix + String.join(" ", sorted));
         });
     return new Draft(
-        String.join("\n", output),
-        NUMBERING.matcher(answer.toString()).find(),
-        legacy,
-        List.copyOf(review));
+        String.join("\n", output), checkNumbering(answer), legacy, List.copyOf(review));
   }
 
   // Preserve order within each group, matching the form's disc, facet, canal, foramen sequence.
-  private static int order(String phrase) {
+  static int order(String phrase) {
     String lower = phrase.toLowerCase(Locale.ROOT);
     if (lower.contains("listhesis")) return 0;
     if (lower.contains("disc ") || lower.contains("annular fissure")) return 1;
@@ -226,10 +270,15 @@ final class LumbarShorthand {
   private static final Pattern QUALIFIERS =
       Pattern.compile("(?i) (?:without |related to |(?:minimally |slightly )?indenting ).+$");
 
+  static Set<String> levelsIn(String text) {
+    var levels = new LinkedHashSet<String>();
+    var matches = LEVEL.matcher(text.toUpperCase(Locale.ROOT));
+    while (matches.find()) levels.add(canonicalLevel(matches));
+    return levels;
+  }
+
   private static String canonicalLevel(java.util.regex.Matcher match) {
-    return match.group(1)
-        + "-"
-        + (match.group(1).startsWith("L") ? match.group(2).replace("L", "") : match.group(2));
+    return match.group(1) + "-" + match.group(2).replace(match.group(1).substring(0, 1), "");
   }
 
   private static void legacyPhrases(JsonNode finding, Map<String, Set<String>> lines, Style style) {

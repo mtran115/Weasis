@@ -26,6 +26,14 @@ public class ReportComposerToolFactory extends ExtToolFactory<DicomImageElement>
   }
 
   @Override
+  @org.osgi.service.component.annotations.Deactivate
+  protected void deactivate(org.osgi.service.component.ComponentContext context) {
+    org.weasis.core.api.gui.util.GuiExecutor.execute(AstraInboxMonitor.SHARED::stop);
+    AstraQueue.stop();
+    super.deactivate(context);
+  }
+
+  @Override
   public void dispose(Insertable tool) {
     if (tool instanceof ReportComposerTool composer) composer.disposeTrainingCapture();
     super.dispose(tool);

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Preread review · Weasis design study</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c1219;color:#e8eef5;font:15px/1.45 system-ui,sans-serif;--muted:#a9baca;--line:#30404e;--blue:#87d3ff;--green:#88e8c2}
+main{max-width:1480px;margin:auto;padding:22px}header,.row,nav,footer{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header,footer{justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:23px;font-weight:620;letter-spacing:-.6px}h2{font-size:17px;font-weight:600}small,.sub,footer{color:var(--muted);font-size:13px}
+.tag{color:#ffd389;font-size:12px;letter-spacing:1.3px;text-transform:uppercase;font-weight:700}
+button,input{font:inherit;color:inherit}button{border:1px solid #435468;border-radius:7px;background:#202e3c;cursor:pointer;padding:8px 12px;font-weight:540;font-size:14px}
+button:hover:enabled{border-color:var(--blue);color:white;background:#263f54}button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+button:disabled{opacity:.44;cursor:default}.primary{background:var(--green);color:#092821;border-color:transparent}
+nav{margin:22px 0 14px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+nav button{flex:1;text-align:left;padding:11px 15px;background:#131e29;min-width:185px}nav small{display:block;margin-top:4px;font-weight:400}
+[aria-pressed=true]{border-color:var(--blue);background:#17354a;color:#c4ebff}
+.layout{display:grid;grid-template-columns:1.12fr 1fr;gap:16px}section,article{background:#141f2b;border:1px solid var(--line);border-radius:12px;padding:17px;min-width:0}
+section{display:flex;flex-direction:column;gap:14px}.spread{justify-content:space-between}.film{display:grid;place-items:center;background:#05090d;border-radius:7px;position:relative;min-height:270px;flex:1;overflow:hidden}
+svg{display:block;width:100%;max-height:410px;touch-action:none}#arrow{cursor:grab}
+.label{position:absolute;left:13px;top:10px;font:13px ui-monospace,monospace;color:#ccd9e8}
+#slider{width:100%;accent-color:var(--blue)}.bar{display:flex;gap:8px}.bar button{flex:1}
+#cards{display:grid;gap:6px}#cards button{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;padding:12px}#cards small{white-space:nowrap}
+#original,.muted{color:var(--muted);font-size:14px}#original{border-left:2px solid #7790a8;padding:1px 10px}#confidence{color:#ffda98;font-size:13px}
+#phrase{display:block;width:100%;border:1px solid #495f73;border-radius:6px;background:#0a141d;padding:10px;margin-top:6px}
+article{margin:16px 0}#output{font:15px/1.6 ui-monospace,monospace;white-space:pre-wrap;color:var(--green);margin-top:12px}
+#message{color:var(--blue);font-size:13px;min-height:20px}#pictures{color:var(--muted);margin-top:8px;font-size:13px}
+@media(max-width:870px){.layout{grid-template-columns:1fr}main{padding:12px}section{padding:12px}.film{min-height:0}}
+</style>
+<main>
+<header><div><div class="tag">Research · Synthetic cases</div><h1>Preread review</h1></div>
+<div class="row"><span class="sub">Offline design preview</span><button id="reset">Reset demo</button></div></header>
+<nav aria-label="Study queue" id="queue"></nav>
+<div class="layout">
+<section aria-label="Source viewer simulation">
+<div class="row spread"><h2 id="exam"></h2><button id="jump">Return to citation</button></div>
+<div class="film">
+<svg viewBox="0 0 540 390" id="image" aria-label="Abstract test pattern for trying slice navigation and arrow placement">
+<defs><radialGradient id="shade"><stop stop-color="#63707d"/><stop offset="1" stop-color="#1c2732"/></radialGradient></defs>
+<g id="phantom"><ellipse cx="270" cy="194" rx="189" ry="145" fill="url(#shade)" stroke="#8391a0"/>
+<ellipse cx="270" cy="194" rx="147" ry="105" fill="none" stroke="#18202a" stroke-width="18"/>
+<path d="M165 194H375M270 112V276" stroke="#aab8c8" stroke-dasharray="3 7"/>
+<g fill="none" stroke="#afbdcb" stroke-width="2"><circle cx="205" cy="151" r="26"/><circle cx="335" cy="151" r="26"/><circle cx="205" cy="237" r="26"/><circle cx="335" cy="237" r="26"/></g></g>
+<circle id="mark" r="8" fill="#e1e6ea"/>
+<g id="arrow" stroke="#ffcd52" fill="#ffcd52"><path d="M85 -59 L8 -6" stroke-width="4"/><path d="M0 0 L10 -19 L22 -2Z"/><circle cx="0" cy="0" r="18" fill="transparent" stroke="none"/></g>
+<text x="270" y="371" text-anchor="middle" fill="#aebdcc" font-size="13">TEST PATTERN  /  NO PATIENT IMAGES</text>
+</svg><span class="label" id="frame"></span></div>
+<label class="sub">Scroll through slices or drag the slider<input id="slider" type="range" min="1" max="32" aria-label="Slice"></label>
+<div class="row spread"><h2 id="imageTitle">Suggested key image</h2><span id="imageStatus" class="sub"></span></div>
+<div class="bar"><button id="keep">Keep image</button><button id="drop">Skip image</button><button id="hide">Hide arrow</button></div>
+<p class="sub">Drag the yellow arrow to adjust it. It appears only on the cited slice. An image needs its own approval and an accepted finding.</p>
+</section>
+<section aria-label="Findings review">
+<div class="row spread"><h2>Findings to check</h2><small id="progress"></small></div>
+<div id="cards"></div>
+<div id="confidence"></div>
+<p id="original"></p>
+<label class="sub">Candidate wording<input id="phrase" autocomplete="off" spellcheck="false"></label>
+<div class="row"><button class="primary" id="accept">Accept</button><button id="mild">Confirm mild</button><button id="reject">Reject</button><button id="pending">Defer</button></div>
+<p id="message" role="status"></p>
+</section>
+</div>
+<article><div class="row spread"><h2>Accepted instructions</h2><small>Preview only · Nothing sent or exported</small></div><div id="output" aria-live="polite"></div><div id="pictures"></div></article>
+<footer><span>Choose a finding to jump to its image. Decisions stay in this tab until reset or reload.</span><span>Weasis Report Composer · Concept</span></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const demo=[
+ {name:'Shoulder MRI',site:'RadLogin',items:[
+ ['Supraspinatus','Possible tendinosis of the supraspinatus.','Medium','Possible supraspinatus tendinosis',4,12,335,151],
+ ['AC joint','Mild acromioclavicular osteoarthrosis.','High','Mild AC joint osteoarthrosis',2,9,205,151],
+ ['Bursa','Trace fluid in the subacromial/subdeltoid bursa.','Low','Trace SASD bursal fluid',4,16,335,237]]},
+ {name:'Lumbar spine MRI',site:'TaylorMED / Purview',items:[
+ ['L4–5 · Disc','Shallow posterior disc bulge at L4–5.','High','L4–5 Disc bulge',6,8,205,237],
+ ['L4–5 · Foramina','Mild bilateral neural foraminal narrowing at L4–5.','Medium','L4–5 Mild bl NF stenosis',9,13,335,237],
+ ['L4–5 · Alignment','Grade 1 anterolisthesis at L4–5.','High','L4–5 Anterolisthesis',6,10,335,151]]}
+];
+let studies,index,selected,visible,drag;
+const study=()=>studies[index],item=()=>study().items[selected];
+function reset(){
+ studies=demo.map(s=>({name:s.name,site:s.site,items:s.items.map(([name,raw,confidence,text,series,slice,x,y],i)=>
+ ({name,raw,confidence,text,series,slice,x,y,key:i<2,status:'Pending',photo:'Pending'}))}));
+ openCase(0);
+}
+function openCase(i){index=i;select(0)}
+function select(i){selected=i;visible=true;drag=false;$('message').textContent='';$('slider').value=item().slice;draw()}
+function button(name,desc,current,fn){
+ const b=document.createElement('button'),note=document.createElement('small');
+ b.type='button';b.textContent=name;note.textContent=desc;b.append(note);
+ b.setAttribute('aria-pressed',String(current));b.onclick=fn;return b;
+}
+function done(s){return s.items.filter(f=>['Accepted','Rejected'].includes(f.status)).length}
+function draw(){
+ const s=study(),f=item();
+ $('queue').replaceChildren(...studies.map((c,i)=>button('0'+(i+1)+'   '+c.name,c.site+'  ·  '+done(c)+' / '+c.items.length+' decided',index===i,()=>openCase(i))));
+ $('exam').textContent=s.name;
+ $('progress').textContent=done(s)+' / '+s.items.length+' decided';
+ $('cards').replaceChildren(...s.items.map((t,i)=>button(t.name,t.status+(t.key?'  ·  KI '+(i+1):''),i===selected,()=>select(i))));
+ $('confidence').textContent=f.confidence+' confidence  ·  Series '+f.series+'  ·  Image '+f.slice;
+ $('original').textContent=f.raw;$('phrase').value=f.text;
+ $('mild').hidden=!(index===0&&selected===0);
+ $('accept').disabled=!f.text.trim();
+ const yes=s.items.filter(t=>t.status==='Accepted');
+ $('output').textContent=yes.map(t=>t.text).join('\n')||'No findings accepted';
+ const pics=yes.filter(t=>t.photo==='Kept').map(t=>'S'+t.series+' / I'+t.slice);
+ $('pictures').textContent=pics.length?'Key images included  ·  '+pics.join('   •   '):'No images included';
+ frame();
+}
+function frame(){
+ const f=item(),n=Number($('slider').value),at=n===f.slice;
+ $('frame').textContent='S'+f.series+'   /   '+n+' of 32';
+ $('jump').disabled=at;
+ $('phantom').setAttribute('transform','translate(270 194) scale('+(1-Math.abs(n-16)*.014)+') translate(-270 -194)');
+ $('mark').setAttribute('cx',demo[index].items[selected][6]);$('mark').setAttribute('cy',demo[index].items[selected][7]);
+ $('mark').style.opacity=String(Math.max(0,1-Math.abs(n-f.slice)*.4));
+ $('arrow').setAttribute('transform','translate('+f.x+' '+f.y+')');
+ $('arrow').style.display=f.key&&visible&&at?'':'none';
+ $('imageTitle').textContent=f.key?'Suggested key image '+(selected+1)+' of 2':'Citation only';
+ $('imageStatus').textContent=f.key?f.photo:'No arrow suggested';
+ $('keep').disabled=!f.key||!at||!visible||f.status==='Rejected';
+ $('drop').disabled=!f.key||f.status==='Rejected';$('hide').disabled=!f.key||!at;
+ $('hide').textContent=visible?'Hide arrow':'Show arrow';
+}
+function decide(status){
+ const f=item();f.status=status;
+ if(status==='Rejected')f.photo='Skipped';
+ draw();$('message').textContent=status==='Accepted'?'Added to the local preview.':status+' · Excluded from preview.';
+}
+$('accept').onclick=()=>decide('Accepted');
+$('mild').onclick=()=>{item().text='Mild tendinosis of the supraspinatus';decide('Accepted')};
+$('reject').onclick=()=>decide('Rejected');$('pending').onclick=()=>decide('Deferred');
+$('phrase').oninput=e=>{const f=item();f.text=e.target.value;f.status='Pending';draw();$('message').textContent='Edited · Awaiting your confirmation.'};
+$('slider').oninput=frame;$('jump').onclick=()=>{$('slider').value=item().slice;frame()};
+$('image').addEventListener('wheel',e=>{e.preventDefault();$('slider').value=Number($('slider').value)+Math.sign(e.deltaY);frame()},{passive:false});
+$('hide').onclick=()=>{visible=!visible;frame()};
+$('keep').onclick=()=>{item().photo='Kept';draw()};
+$('drop').onclick=()=>{item().photo='Skipped';draw()};
+$('arrow').onpointerdown=e=>{drag=true;$('arrow').setPointerCapture(e.pointerId)};
+$('arrow').onlostpointercapture=()=>drag=false;
+$('arrow').onpointermove=e=>{
+ if(!drag)return;
+ const p=new DOMPoint(e.clientX,e.clientY).matrixTransform($('image').getScreenCTM().inverse());
+ const f=item();f.x=Math.min(447,Math.max(14,p.x));f.y=Math.min(350,Math.max(67,p.y));f.photo='Pending';draw();
+};
+$('reset').onclick=reset;reset();
+</script>
+</html>
